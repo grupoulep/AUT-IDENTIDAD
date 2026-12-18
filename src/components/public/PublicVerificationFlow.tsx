@@ -1,17 +1,24 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Camera,
+  Check,
   CheckCircle2,
-  CreditCard,
   RefreshCw,
-  UserCheck,
   AlertTriangle,
   Lock,
   ArrowRight,
   RotateCcw,
   Loader2,
+  Sun,
 } from 'lucide-react';
 import { BrandLogo } from '../BrandLogo';
+import {
+  FaceScanIcon,
+  IdCardBackIcon,
+  IdCardFrontIcon,
+  IdentityHeroEmblem,
+  SuccessCheckEmblem,
+} from './KycStepIcons';
 import type {
   TestSimulationSnapshot,
   TokenValidationResult,
@@ -757,99 +764,152 @@ export function PublicVerificationFlow({
   return (
     <div className={`${containerMinHeight} bg-[#F4F8FF] flex flex-col text-[#0B1F4B]`}>
       {/* Compact Mobile-First Header */}
-      <header className="sticky top-0 z-20 h-15 bg-white/95 backdrop-blur-xs border-b border-blue-100 px-4 flex items-center justify-between gap-3">
-        <div className="flex items-center gap-2.5 min-w-0">
-          <BrandLogo size="sm" />
-        </div>
-
-        {stepIndex >= 1 && stepIndex <= 3 ? (
-          <span className="text-xs font-mono font-semibold text-[#0033A0] tabular-nums whitespace-nowrap">
-            Paso {stepIndex} de 3
-          </span>
-        ) : (
-          <span className="text-xs font-medium text-slate-500 whitespace-nowrap">
-            Verificación KYC
-          </span>
-        )}
+      <header className="sticky top-0 z-20 h-14 bg-white/95 backdrop-blur-xs border-b border-blue-100 px-4 flex items-center justify-center">
+        <BrandLogo size="sm" />
       </header>
 
-      {/* Progress Bar */}
+      {/* Visual 3-Step Tracker (Steps 1–3) */}
       {stepIndex >= 1 && stepIndex <= 3 && (
-        <div className="h-1 bg-blue-100 w-full">
-          <div
-            className="h-full bg-[#0033A0] transition-all duration-300"
-            style={{ width: `${(stepIndex / 3) * 100}%` }}
-          />
+        <div className="bg-white border-b border-blue-100/80 px-4 py-3">
+          <div className="max-w-xl mx-auto">
+            <div className="grid grid-cols-3 gap-2">
+              {[
+                { num: 1, label: 'Frente' },
+                { num: 2, label: 'Reverso' },
+                { num: 3, label: 'Rostro' },
+              ].map((item) => {
+                const isDone = stepIndex > item.num;
+                const isCurrent = stepIndex === item.num;
+                return (
+                  <div key={item.num} className="space-y-1.5">
+                    <div className="h-1.5 rounded-full bg-blue-100 overflow-hidden">
+                      <div
+                        className={`h-full rounded-full transition-all duration-500 ${
+                          isDone || isCurrent ? 'bg-[#0033A0] w-full' : 'bg-transparent w-0'
+                        }`}
+                      />
+                    </div>
+                    <div className="flex items-center justify-center gap-1 text-[11px] font-medium">
+                      {isDone ? (
+                        <Check className="w-3 h-3 text-[#0033A0] shrink-0" />
+                      ) : (
+                        <span
+                          className={`font-mono tabular-nums ${
+                            isCurrent ? 'text-[#0033A0] font-semibold' : 'text-slate-400'
+                          }`}
+                        >
+                          {item.num}.
+                        </span>
+                      )}
+                      <span
+                        className={
+                          isCurrent || isDone ? 'text-[#0B1F4B] font-semibold' : 'text-slate-400'
+                        }
+                      >
+                        {item.label}
+                      </span>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
         </div>
       )}
 
       {/* Main Content */}
-      <main className="flex-1 flex flex-col w-full max-w-xl mx-auto px-4 py-6">
+      <main className="flex-1 flex flex-col w-full max-w-xl mx-auto px-4 py-5 sm:py-6">
         {/* PASO 0: Bienvenida y preparación */}
         {step === 'intro' && (
-          <div className="flex-1 flex flex-col justify-between gap-6">
-            <div className="bg-white border border-blue-100 rounded-2xl p-6 space-y-6">
-              <div>
-                <p className="text-xs font-semibold text-[#0033A0] mb-1.5">Proceso rápido y seguro</p>
-                <h1 className="text-xl font-bold text-[#0B1F4B]">
-                  Valida tu identidad en 3 pasos
-                </h1>
-                <p className="mt-2 text-sm text-slate-600 leading-relaxed">
-                  {tokenResult?.record?.caseName
-                    ? `Solicitud asignada a: ${tokenResult.record.caseName}. `
-                    : ''}
-                  Ten tu documento de identidad original a la mano y asegúrate de estar en un lugar
-                  bien iluminado.
-                </p>
+          <div key="step-intro" className="flex-1 flex flex-col justify-between gap-5 animate-kyc-fade-up">
+            <div className="bg-white border border-blue-100 rounded-2xl overflow-hidden shadow-xs">
+              {/* Cabecera institucional azul */}
+              <div className="bg-gradient-to-br from-[#0033A0] via-[#003EB8] to-[#1D6CE0] px-6 py-6 text-white">
+                <div className="flex items-start gap-4">
+                  <div className="animate-kyc-float shrink-0">
+                    <IdentityHeroEmblem className="w-12 h-12" />
+                  </div>
+                  <div className="min-w-0">
+                    <h1 className="text-xl font-bold tracking-tight leading-snug text-white">
+                      Validemos tu identidad
+                    </h1>
+                    <p className="mt-1 text-sm text-blue-100 leading-snug">
+                      {tokenResult?.record?.caseName
+                        ? `${tokenResult.record.caseName} · `
+                        : ''}
+                      Ten tu cédula a la mano y buena luz.
+                    </p>
+                  </div>
+                </div>
               </div>
 
-              <ol className="space-y-4">
-                {[
-                  {
-                    icon: CreditCard,
-                    title: '1. Cédula — Cara frontal',
-                    desc: 'Fotografía clara del frente de tu documento sin reflejos.',
-                  },
-                  {
-                    icon: CreditCard,
-                    title: '2. Cédula — Cara posterior',
-                    desc: 'Fotografía legible del reverso de tu documento.',
-                  },
-                  {
-                    icon: UserCheck,
-                    title: '3. Fotografía facial',
-                    desc: 'Selfie de frente sin gafas oscuras ni gorras.',
-                  },
-                ].map((item) => {
-                  const Icon = item.icon;
-                  return (
-                    <li key={item.title} className="flex items-start gap-3.5">
-                      <div className="w-10 h-10 rounded-xl bg-blue-50 text-[#0033A0] flex items-center justify-center shrink-0">
-                        <Icon className="w-5 h-5" />
-                      </div>
-                      <div>
-                        <p className="text-sm font-semibold text-[#0B1F4B]">{item.title}</p>
-                        <p className="text-xs text-slate-600 mt-0.5">{item.desc}</p>
-                      </div>
-                    </li>
-                  );
-                })}
-              </ol>
+              {/* Línea de tiempo de pasos */}
+              <div className="p-6 space-y-5">
+                <ol className="relative space-y-4">
+                  <span
+                    aria-hidden="true"
+                    className="absolute left-[22px] top-10 bottom-10 w-px bg-blue-100"
+                  />
+                  {[
+                    {
+                      Icon: IdCardFrontIcon,
+                      title: 'Cédula — Cara frontal',
+                      desc: 'Fotografía nítida del frente del documento sin reflejos.',
+                      delay: '60ms',
+                    },
+                    {
+                      Icon: IdCardBackIcon,
+                      title: 'Cédula — Cara posterior',
+                      desc: 'Captura clara del reverso con todos los datos legibles.',
+                      delay: '130ms',
+                    },
+                    {
+                      Icon: FaceScanIcon,
+                      title: 'Fotografía facial',
+                      desc: 'Selfie mirando de frente sin gafas oscuras ni gorras.',
+                      delay: '200ms',
+                    },
+                  ].map((item) => {
+                    const StepIcon = item.Icon;
+                    return (
+                      <li
+                        key={item.title}
+                        style={{ animationDelay: item.delay }}
+                        className="relative flex items-center gap-3.5 p-2.5 -mx-2.5 rounded-xl hover:bg-[#F4F8FF] transition-colors animate-kyc-fade-up"
+                      >
+                        <div className="relative z-10 bg-white rounded-xl shrink-0">
+                          <StepIcon className="w-11 h-11" />
+                        </div>
+                        <div className="min-w-0">
+                          <p className="text-sm font-semibold text-[#0B1F4B]">{item.title}</p>
+                          <p className="text-xs text-slate-600 mt-0.5 leading-relaxed">{item.desc}</p>
+                        </div>
+                      </li>
+                    );
+                  })}
+                </ol>
 
-              <div className="pt-4 border-t border-blue-100 flex items-center gap-2 text-xs text-slate-500">
-                <Lock className="w-3.5 h-3.5 text-[#0033A0] shrink-0" />
-                <span>Tus imágenes se transmiten de forma cifrada solo para validación de identidad.</span>
+                <div className="pt-4 border-t border-blue-100 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 text-xs text-slate-500">
+                  <span className="inline-flex items-center gap-1.5">
+                    <Sun className="w-3.5 h-3.5 text-[#5AA9FF] shrink-0" />
+                    <span>Evita contraluces o reflejos</span>
+                  </span>
+                  <span className="inline-flex items-center gap-1.5">
+                    <Lock className="w-3.5 h-3.5 text-[#0033A0] shrink-0" />
+                    <span>Conexión cifrada de extremo a extremo</span>
+                  </span>
+                </div>
               </div>
             </div>
 
-            <div className="pt-2">
+            <div className="pt-1">
               <button
                 type="button"
                 onClick={handleStartVerification}
-                className="w-full h-12 rounded-xl bg-[#0033A0] text-white text-sm font-semibold hover:bg-[#00267A] active:scale-[0.99] transition-all flex items-center justify-center gap-2 cursor-pointer"
+                className="group w-full h-12 rounded-xl bg-[#0033A0] text-white text-sm font-semibold hover:bg-[#00267A] active:scale-[0.99] shadow-sm shadow-[#0033A0]/20 transition-all flex items-center justify-center gap-2 cursor-pointer"
               >
                 <span>Comenzar verificación</span>
-                <ArrowRight className="w-4 h-4" />
+                <ArrowRight className="w-4 h-4 transition-transform duration-200 group-hover:translate-x-0.5" />
               </button>
             </div>
           </div>
@@ -857,42 +917,58 @@ export function PublicVerificationFlow({
 
         {/* PASO 1 y PASO 2: Cédula Frontal / Posterior */}
         {(step === 'id_front' || step === 'id_back') && (
-          <div className="flex-1 flex flex-col justify-between gap-5">
+          <div
+            key={step}
+            className="flex-1 flex flex-col justify-between gap-5 animate-kyc-fade-up"
+          >
             {(() => {
               const isFront = step === 'id_front';
               const previewUrl = isFront ? idFrontUrl : idBackUrl;
+              const StepIcon = isFront ? IdCardFrontIcon : IdCardBackIcon;
 
               return (
                 <>
-                  <div className="space-y-4">
-                    <div>
-                      <h1 className="text-lg font-bold text-slate-900">
-                        {isFront ? 'Cédula — Cara frontal' : 'Cédula — Cara posterior'}
-                      </h1>
-                      <p className="mt-1 text-sm text-slate-600">
-                        {previewUrl
-                          ? 'Verifica que los datos y bordes del documento sean completamente legibles.'
-                          : isFront
-                            ? 'Coloca el frente de tu cédula dentro del rectángulo guía sobre una superficie bien iluminada.'
-                            : 'Gira tu documento y encuadra el reverso dentro del rectángulo guía.'}
-                      </p>
+                  <div className="bg-white border border-blue-100 rounded-2xl p-4 sm:p-5 space-y-4 shadow-xs">
+                    <div className="flex items-start gap-3.5">
+                      <StepIcon className="w-11 h-11 shrink-0" />
+                      <div className="min-w-0">
+                        <h1 className="text-base sm:text-lg font-bold text-[#0B1F4B]">
+                          {isFront ? 'Cédula — Cara frontal' : 'Cédula — Cara posterior'}
+                        </h1>
+                        <p className="mt-0.5 text-xs sm:text-sm text-slate-600 leading-relaxed">
+                          {previewUrl
+                            ? 'Verifica que los datos y bordes del documento sean completamente legibles.'
+                            : isFront
+                              ? 'Coloca el frente de tu cédula dentro del marco sobre una superficie iluminada.'
+                              : 'Gira tu documento y encuadra el reverso dentro del marco guía.'}
+                        </p>
+                      </div>
                     </div>
 
                     {/* Área de cámara o vista previa */}
                     {previewUrl ? (
-                      <div className="rounded-2xl overflow-hidden border border-slate-200 bg-slate-950 aspect-[1.58/1]">
-                        <img
-                          src={previewUrl}
-                          alt={isFront ? 'Vista previa cédula frontal' : 'Vista previa cédula posterior'}
-                          className="w-full h-full object-contain"
-                        />
+                      <div className="animate-kyc-fade-up space-y-2.5">
+                        <div className="rounded-xl overflow-hidden border border-blue-200 bg-slate-950 aspect-[1.58/1]">
+                          <img
+                            src={previewUrl}
+                            alt={
+                              isFront
+                                ? 'Vista previa cédula frontal'
+                                : 'Vista previa cédula posterior'
+                            }
+                            className="w-full h-full object-contain"
+                          />
+                        </div>
+                        <p className="text-xs text-center text-[#0033A0] font-medium">
+                          Fotografía capturada · Revisa la nitidez antes de continuar
+                        </p>
                       </div>
                     ) : cameraStatus === 'error' && cameraError ? (
-                      <div className="rounded-2xl border border-red-200 bg-white p-6 text-center space-y-3">
-                        <div className="w-11 h-11 rounded-xl bg-red-50 text-red-600 flex items-center justify-center mx-auto">
+                      <div className="rounded-xl border border-red-200 bg-red-50/40 p-6 text-center space-y-3">
+                        <div className="w-11 h-11 rounded-xl bg-red-100/80 text-red-600 flex items-center justify-center mx-auto">
                           <AlertTriangle className="w-5 h-5" />
                         </div>
-                        <h2 className="text-sm font-bold text-slate-900">{cameraError.title}</h2>
+                        <h2 className="text-sm font-bold text-[#0B1F4B]">{cameraError.title}</h2>
                         <p className="text-xs text-slate-600 leading-relaxed">
                           {cameraError.message}
                         </p>
@@ -912,7 +988,7 @@ export function PublicVerificationFlow({
                               onClick={() =>
                                 void handleSandboxFallback(isFront ? 'id_front' : 'id_back')
                               }
-                              className="w-full h-10 rounded-xl border border-slate-300 bg-slate-50 text-slate-700 text-xs font-medium hover:bg-slate-100 cursor-pointer"
+                              className="w-full h-10 rounded-xl border border-blue-200 bg-white text-[#0033A0] text-xs font-medium hover:bg-blue-50 cursor-pointer"
                             >
                               Simular captura sin cámara (solo Modo Prueba)
                             </button>
@@ -920,7 +996,7 @@ export function PublicVerificationFlow({
                         </div>
                       </div>
                     ) : (
-                      <div className="relative rounded-2xl overflow-hidden bg-slate-950 aspect-[4/3] sm:aspect-[1.58/1] border border-slate-800">
+                      <div className="relative rounded-xl overflow-hidden bg-slate-950 aspect-[4/3] sm:aspect-[1.58/1] border border-blue-950/30">
                         <video
                           ref={videoRef}
                           autoPlay
@@ -930,25 +1006,30 @@ export function PublicVerificationFlow({
                         />
 
                         {cameraStatus === 'starting' && (
-                          <div className="absolute inset-0 bg-slate-950/85 flex flex-col items-center justify-center gap-2 text-white">
-                            <Loader2 className="w-6 h-6 animate-spin" />
-                            <span className="text-xs text-slate-300">Activando cámara...</span>
+                          <div className="absolute inset-0 bg-[#0B1F4B]/85 flex flex-col items-center justify-center gap-2 text-white">
+                            <Loader2 className="w-6 h-6 animate-spin text-[#5AA9FF]" />
+                            <span className="text-xs text-blue-100">Activando cámara...</span>
                           </div>
                         )}
 
-                        {/* Marco guía rectangular para documento */}
+                        {/* Marco guía rectangular con línea de escaneo suave */}
                         <div className="absolute inset-0 pointer-events-none flex items-center justify-center p-5 sm:p-7">
-                          <div className="w-full aspect-[1.586/1] max-h-full relative rounded-xl border-2 border-white/85 shadow-[0_0_0_9999px_rgba(2,6,23,0.48)]">
-                            <span className="absolute -top-0.5 -left-0.5 w-6 h-6 border-t-4 border-l-4 border-blue-400 rounded-tl-lg" />
-                            <span className="absolute -top-0.5 -right-0.5 w-6 h-6 border-t-4 border-r-4 border-blue-400 rounded-tr-lg" />
-                            <span className="absolute -bottom-0.5 -left-0.5 w-6 h-6 border-b-4 border-l-4 border-blue-400 rounded-bl-lg" />
-                            <span className="absolute -bottom-0.5 -right-0.5 w-6 h-6 border-b-4 border-r-4 border-blue-400 rounded-br-lg" />
+                          <div className="w-full aspect-[1.586/1] max-h-full relative rounded-xl border border-white/60 overflow-hidden shadow-[0_0_0_9999px_rgba(11,31,75,0.52)]">
+                            {cameraStatus === 'ready' && (
+                              <div className="absolute inset-x-0 top-0 h-10 bg-gradient-to-b from-[#5AA9FF]/35 via-[#5AA9FF]/10 to-transparent animate-kyc-scan" />
+                            )}
+                            <span className="absolute top-0 left-0 w-7 h-7 border-t-[3.5px] border-l-[3.5px] border-[#5AA9FF] rounded-tl-xl" />
+                            <span className="absolute top-0 right-0 w-7 h-7 border-t-[3.5px] border-r-[3.5px] border-[#5AA9FF] rounded-tr-xl" />
+                            <span className="absolute bottom-0 left-0 w-7 h-7 border-b-[3.5px] border-l-[3.5px] border-[#5AA9FF] rounded-bl-xl" />
+                            <span className="absolute bottom-0 right-0 w-7 h-7 border-b-[3.5px] border-r-[3.5px] border-[#5AA9FF] rounded-br-xl" />
                           </div>
                         </div>
 
                         <div className="absolute bottom-3 inset-x-0 text-center pointer-events-none px-4">
-                          <span className="inline-block px-3 py-1 rounded-md bg-slate-950/75 text-white text-xs font-medium">
-                            {isFront ? 'Encuadra el frente de la cédula' : 'Encuadra el reverso de la cédula'}
+                          <span className="inline-block px-3 py-1 rounded-lg bg-[#0B1F4B]/80 backdrop-blur-xs text-white text-xs font-medium">
+                            {isFront
+                              ? 'Encuadra el frente de la cédula'
+                              : 'Encuadra el reverso de la cédula'}
                           </span>
                         </div>
                       </div>
@@ -956,7 +1037,7 @@ export function PublicVerificationFlow({
                   </div>
 
                   {/* Controles en Zona de Pulgar */}
-                  <div className="pt-2">
+                  <div className="pt-1">
                     {previewUrl ? (
                       <div className="grid grid-cols-2 gap-3">
                         <button
@@ -970,7 +1051,7 @@ export function PublicVerificationFlow({
                               setIdBackBlob(null);
                             }
                           }}
-                          className="h-12 rounded-xl border border-blue-200 bg-white text-[#0033A0] text-sm font-semibold hover:bg-blue-50 inline-flex items-center justify-center gap-2 cursor-pointer"
+                          className="h-12 rounded-xl border border-blue-200 bg-white text-[#0033A0] text-sm font-semibold hover:bg-blue-50 active:scale-[0.99] transition-all inline-flex items-center justify-center gap-2 cursor-pointer"
                         >
                           <RotateCcw className="w-4 h-4" />
                           <span>Repetir foto</span>
@@ -978,10 +1059,10 @@ export function PublicVerificationFlow({
                         <button
                           type="button"
                           onClick={() => setStep(isFront ? 'id_back' : 'facial')}
-                          className="h-12 rounded-xl bg-[#0033A0] text-white text-sm font-semibold hover:bg-[#00267A] inline-flex items-center justify-center gap-2 cursor-pointer"
+                          className="group h-12 rounded-xl bg-[#0033A0] text-white text-sm font-semibold hover:bg-[#00267A] active:scale-[0.99] shadow-sm shadow-[#0033A0]/20 transition-all inline-flex items-center justify-center gap-2 cursor-pointer"
                         >
                           <span>Continuar</span>
-                          <ArrowRight className="w-4 h-4" />
+                          <ArrowRight className="w-4 h-4 transition-transform duration-200 group-hover:translate-x-0.5" />
                         </button>
                       </div>
                     ) : (
@@ -989,7 +1070,7 @@ export function PublicVerificationFlow({
                         type="button"
                         disabled={cameraStatus !== 'ready'}
                         onClick={() => handleCaptureDocument(isFront ? 'front' : 'back')}
-                        className="w-full h-12 rounded-xl bg-[#0033A0] text-white text-sm font-semibold hover:bg-[#00267A] disabled:opacity-50 active:scale-[0.99] transition-all inline-flex items-center justify-center gap-2 cursor-pointer"
+                        className="w-full h-12 rounded-xl bg-[#0033A0] text-white text-sm font-semibold hover:bg-[#00267A] disabled:opacity-50 active:scale-[0.99] shadow-sm shadow-[#0033A0]/20 transition-all inline-flex items-center justify-center gap-2 cursor-pointer"
                       >
                         <Camera className="w-4 h-4" />
                         <span>Capturar {isFront ? 'frente' : 'reverso'}</span>
@@ -1004,31 +1085,42 @@ export function PublicVerificationFlow({
 
         {/* PASO 3: Registro Facial (Sin mención de video ni indicadores de grabación) */}
         {step === 'facial' && (
-          <div className="flex-1 flex flex-col justify-between gap-5">
-            <div className="space-y-4">
-              <div>
-                <h1 className="text-lg font-bold text-slate-900">Registro facial</h1>
-                <p className="mt-1 text-sm text-slate-600">
-                  {facialPhotoUrl
-                    ? 'Revisa que tu rostro se vea nítido, centrado y con buena iluminación.'
-                    : 'Centra tu rostro dentro del óvalo, mira directamente a la cámara y presiona "Tomar foto".'}
-                </p>
+          <div
+            key="step-facial"
+            className="flex-1 flex flex-col justify-between gap-5 animate-kyc-fade-up"
+          >
+            <div className="bg-white border border-blue-100 rounded-2xl p-4 sm:p-5 space-y-4 shadow-xs">
+              <div className="flex items-start gap-3.5">
+                <FaceScanIcon className="w-11 h-11 shrink-0" />
+                <div className="min-w-0">
+                  <h1 className="text-base sm:text-lg font-bold text-[#0B1F4B]">Registro facial</h1>
+                  <p className="mt-0.5 text-xs sm:text-sm text-slate-600 leading-relaxed">
+                    {facialPhotoUrl
+                      ? 'Revisa que tu rostro se vea nítido, centrado y con buena iluminación.'
+                      : 'Centra tu rostro dentro del óvalo, mira de frente y presiona "Tomar foto".'}
+                  </p>
+                </div>
               </div>
 
               {facialPhotoUrl ? (
-                <div className="rounded-2xl overflow-hidden border border-slate-200 bg-slate-950 aspect-[3/4] max-h-[420px] mx-auto w-full">
-                  <img
-                    src={facialPhotoUrl}
-                    alt="Vista previa de fotografía facial"
-                    className="w-full h-full object-contain"
-                  />
+                <div className="animate-kyc-fade-up space-y-2.5">
+                  <div className="rounded-xl overflow-hidden border border-blue-200 bg-slate-950 aspect-[3/4] max-h-[390px] mx-auto w-full">
+                    <img
+                      src={facialPhotoUrl}
+                      alt="Vista previa de fotografía facial"
+                      className="w-full h-full object-contain"
+                    />
+                  </div>
+                  <p className="text-xs text-center text-[#0033A0] font-medium">
+                    Fotografía facial lista · Confirma para finalizar el proceso
+                  </p>
                 </div>
               ) : cameraStatus === 'error' && cameraError ? (
-                <div className="rounded-2xl border border-red-200 bg-white p-6 text-center space-y-3">
-                  <div className="w-11 h-11 rounded-xl bg-red-50 text-red-600 flex items-center justify-center mx-auto">
+                <div className="rounded-xl border border-red-200 bg-red-50/40 p-6 text-center space-y-3">
+                  <div className="w-11 h-11 rounded-xl bg-red-100/80 text-red-600 flex items-center justify-center mx-auto">
                     <AlertTriangle className="w-5 h-5" />
                   </div>
-                  <h2 className="text-sm font-bold text-slate-900">{cameraError.title}</h2>
+                  <h2 className="text-sm font-bold text-[#0B1F4B]">{cameraError.title}</h2>
                   <p className="text-xs text-slate-600 leading-relaxed">{cameraError.message}</p>
                   <div className="pt-2 flex flex-col gap-2">
                     <button
@@ -1044,7 +1136,7 @@ export function PublicVerificationFlow({
                       <button
                         type="button"
                         onClick={() => void handleSandboxFallback('facial')}
-                        className="w-full h-10 rounded-xl border border-slate-300 bg-slate-50 text-slate-700 text-xs font-medium hover:bg-slate-100 cursor-pointer"
+                        className="w-full h-10 rounded-xl border border-blue-200 bg-white text-[#0033A0] text-xs font-medium hover:bg-blue-50 cursor-pointer"
                       >
                         Simular fotografía facial (solo Modo Prueba)
                       </button>
@@ -1052,7 +1144,7 @@ export function PublicVerificationFlow({
                   </div>
                 </div>
               ) : (
-                <div className="relative rounded-2xl overflow-hidden bg-slate-950 aspect-[3/4] max-h-[430px] mx-auto w-full border border-slate-800">
+                <div className="relative rounded-xl overflow-hidden bg-slate-950 aspect-[3/4] max-h-[410px] mx-auto w-full border border-blue-950/30">
                   <video
                     ref={videoRef}
                     autoPlay
@@ -1062,37 +1154,57 @@ export function PublicVerificationFlow({
                   />
 
                   {cameraStatus === 'starting' && (
-                    <div className="absolute inset-0 bg-slate-950/85 flex flex-col items-center justify-center gap-2 text-white">
-                      <Loader2 className="w-6 h-6 animate-spin" />
-                      <span className="text-xs text-slate-300">Activando cámara frontal...</span>
+                    <div className="absolute inset-0 bg-[#0B1F4B]/85 flex flex-col items-center justify-center gap-2 text-white">
+                      <Loader2 className="w-6 h-6 animate-spin text-[#5AA9FF]" />
+                      <span className="text-xs text-blue-100">Activando cámara frontal...</span>
                     </div>
                   )}
 
-                  {/* Guía ovalada facial */}
+                  {/* Guía ovalada facial con anillo de enfoque SVG */}
                   <div className="absolute inset-0 pointer-events-none flex items-center justify-center p-6">
-                    <div
-                      className={`w-52 h-68 sm:w-56 sm:h-72 rounded-[50%] border-2 transition-colors duration-300 shadow-[0_0_0_9999px_rgba(2,6,23,0.52)] ${
-                        facialCapturing ? 'border-blue-400' : 'border-white/90'
-                      }`}
-                    />
+                    <div className="relative w-52 h-68 sm:w-56 sm:h-72 flex items-center justify-center">
+                      <div
+                        className={`w-full h-full rounded-[50%] border-2 transition-colors duration-300 shadow-[0_0_0_9999px_rgba(11,31,75,0.54)] ${
+                          facialCapturing ? 'border-[#5AA9FF]/40' : 'border-white/85'
+                        }`}
+                      />
+                      {/* Halo suave de centrado */}
+                      {cameraStatus === 'ready' && !facialCapturing && (
+                        <div className="absolute -inset-2 rounded-[50%] border border-[#5AA9FF]/50 animate-kyc-halo" />
+                      )}
+                      {/* Anillo de progreso de enfoque (sin mención de video) */}
+                      {facialCapturing && (
+                        <svg
+                          viewBox="0 0 220 280"
+                          className="absolute inset-0 w-full h-full -rotate-90"
+                          aria-hidden="true"
+                        >
+                          <ellipse
+                            cx="110"
+                            cy="140"
+                            rx="107"
+                            ry="137"
+                            fill="none"
+                            stroke="#5AA9FF"
+                            strokeWidth="4.5"
+                            strokeLinecap="round"
+                            pathLength={100}
+                            strokeDasharray="100"
+                            strokeDashoffset={Math.max(0, 100 - facialProgress)}
+                            className="transition-[stroke-dashoffset] duration-100 ease-linear"
+                          />
+                        </svg>
+                      )}
+                    </div>
                   </div>
 
                   {/* Instrucción natural de enfoque (sin revelar grabación de video) */}
                   <div className="absolute bottom-4 inset-x-0 px-4 flex flex-col items-center gap-2 pointer-events-none">
-                    <span className="px-3.5 py-1.5 rounded-lg bg-slate-950/80 text-white text-xs font-medium text-center">
+                    <span className="px-3.5 py-1.5 rounded-lg bg-[#0B1F4B]/82 backdrop-blur-xs text-white text-xs font-medium text-center">
                       {facialCapturing
                         ? facialHint
                         : 'Ubica tu rostro en el óvalo y mira de frente'}
                     </span>
-
-                    {facialCapturing && (
-                      <div className="w-44 h-1.5 rounded-full bg-white/25 overflow-hidden">
-                        <div
-                          className="h-full bg-blue-400 transition-all duration-100"
-                          style={{ width: `${facialProgress}%` }}
-                        />
-                      </div>
-                    )}
                   </div>
                 </div>
               )}
@@ -1108,14 +1220,14 @@ export function PublicVerificationFlow({
               )}
             </div>
 
-            <div className="pt-2">
+            <div className="pt-1">
               {facialPhotoUrl ? (
                 <div className="grid grid-cols-2 gap-3">
                   <button
                     type="button"
                     disabled={submitting}
                     onClick={handleRetakeFacial}
-                    className="h-12 rounded-xl border border-blue-200 bg-white text-[#0033A0] text-sm font-semibold hover:bg-blue-50 inline-flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
+                    className="h-12 rounded-xl border border-blue-200 bg-white text-[#0033A0] text-sm font-semibold hover:bg-blue-50 active:scale-[0.99] transition-all inline-flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
                   >
                     <RotateCcw className="w-4 h-4" />
                     <span>Repetir foto</span>
@@ -1125,7 +1237,7 @@ export function PublicVerificationFlow({
                     type="button"
                     disabled={submitting}
                     onClick={handleSubmitFinal}
-                    className="h-12 rounded-xl bg-[#0033A0] text-white text-sm font-semibold hover:bg-[#00267A] inline-flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60"
+                    className="h-12 rounded-xl bg-[#0033A0] text-white text-sm font-semibold hover:bg-[#00267A] active:scale-[0.99] shadow-sm shadow-[#0033A0]/20 transition-all inline-flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60"
                   >
                     {submitting ? (
                       <>
@@ -1145,7 +1257,7 @@ export function PublicVerificationFlow({
                   type="button"
                   disabled={cameraStatus !== 'ready' || facialCapturing}
                   onClick={handleStartFacialCapture}
-                  className="w-full h-12 rounded-xl bg-[#0033A0] text-white text-sm font-semibold hover:bg-[#00267A] disabled:opacity-60 active:scale-[0.99] transition-all inline-flex items-center justify-center gap-2 cursor-pointer"
+                  className="w-full h-12 rounded-xl bg-[#0033A0] text-white text-sm font-semibold hover:bg-[#00267A] disabled:opacity-60 active:scale-[0.99] shadow-sm shadow-[#0033A0]/20 transition-all inline-flex items-center justify-center gap-2 cursor-pointer"
                 >
                   {facialCapturing ? (
                     <>
@@ -1166,11 +1278,13 @@ export function PublicVerificationFlow({
 
         {/* PASO 4: Confirmación de Envío */}
         {step === 'submitted' && (
-          <div className="flex-1 flex flex-col items-center justify-center py-8">
-            <div className="w-full bg-white border border-blue-100 rounded-2xl p-7 text-center space-y-4 flex flex-col items-center">
-              <BrandLogo size="md" />
-              <div className="w-14 h-14 rounded-2xl bg-emerald-50 text-emerald-700 flex items-center justify-center">
-                <CheckCircle2 className="w-7 h-7" />
+          <div
+            key="step-submitted"
+            className="flex-1 flex flex-col items-center justify-center py-6 animate-kyc-fade-up"
+          >
+            <div className="w-full bg-white border border-blue-100 rounded-2xl p-7 text-center space-y-5 flex flex-col items-center shadow-xs">
+              <div className="animate-kyc-pop">
+                <SuccessCheckEmblem className="w-18 h-18" />
               </div>
 
               <div>
@@ -1179,25 +1293,29 @@ export function PublicVerificationFlow({
                 </h1>
                 <p className="mt-2 text-sm text-slate-600 leading-relaxed">
                   Hemos recibido tus fotografías de identidad y validación facial correctamente.
-                  Nuestro equipo de cumplimiento revisará tu expediente a la brevedad.
+                  Nuestro equipo revisará tu expediente a la brevedad.
                 </p>
               </div>
 
-              <div className="pt-4 border-t border-blue-100 w-full text-xs text-slate-500 space-y-1 font-mono tabular-nums">
+              <div className="w-full rounded-xl bg-[#F4F8FF] border border-blue-100 p-4 text-xs text-slate-600 space-y-1.5 font-mono tabular-nums">
                 {tokenResult?.record?.caseName && (
-                  <p className="font-sans text-[#0B1F4B] font-medium">
-                    Caso: {tokenResult.record.caseName}
+                  <p className="font-sans text-[#0B1F4B] font-semibold">
+                    {tokenResult.record.caseName}
                   </p>
                 )}
-                <p>Fecha de registro: {formatDateTimeEs(submittedAtIso ?? undefined)}</p>
+                <p>Registro: {formatDateTimeEs(submittedAtIso ?? undefined)}</p>
               </div>
 
               {mode === 'sandbox' && (
-                <p className="text-xs text-[#0033A0] bg-blue-50 rounded-lg p-3 w-full">
+                <p className="text-xs text-[#0033A0] bg-blue-50 border border-blue-100 rounded-xl p-3 w-full">
                   Simulación completada en entorno de prueba. Ningún dato fue guardado en la
                   bandeja real de auditoría.
                 </p>
               )}
+
+              <div className="pt-2">
+                <BrandLogo size="sm" />
+              </div>
             </div>
           </div>
         )}

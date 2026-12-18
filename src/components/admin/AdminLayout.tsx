@@ -60,7 +60,7 @@ export function AdminLayout({
     <div className="min-h-screen bg-[#F4F8FF] flex text-[#0B1F4B]">
       {/* Desktop Sidebar */}
       <aside className="hidden lg:flex lg:flex-col lg:w-64 lg:fixed lg:inset-y-0 bg-white border-r border-blue-100 z-30">
-        <div className="h-20 px-5 flex items-center justify-center border-b border-blue-100 shrink-0">
+        <div className="h-16 px-5 flex items-center justify-start border-b border-blue-100 shrink-0">
           <BrandLogo size="md" />
         </div>
 

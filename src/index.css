@@ -25,6 +25,89 @@
   font-variant-numeric: tabular-nums;
 }
 
+@keyframes kycFadeUp {
+  from {
+    opacity: 0;
+    transform: translateY(12px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes kycScalePop {
+  0% {
+    opacity: 0;
+    transform: scale(0.84);
+  }
+  70% {
+    opacity: 1;
+    transform: scale(1.04);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@keyframes kycScanBeam {
+  0% {
+    transform: translateY(-10%);
+    opacity: 0;
+  }
+  15% {
+    opacity: 0.9;
+  }
+  85% {
+    opacity: 0.9;
+  }
+  100% {
+    transform: translateY(420%);
+    opacity: 0;
+  }
+}
+
+@keyframes kycSoftFloat {
+  0%, 100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(-3px);
+  }
+}
+
+@keyframes kycHaloPulse {
+  0%, 100% {
+    opacity: 0.35;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.7;
+    transform: scale(1.03);
+  }
+}
+
+.animate-kyc-fade-up {
+  animation: kycFadeUp 340ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.animate-kyc-pop {
+  animation: kycScalePop 420ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.animate-kyc-scan {
+  animation: kycScanBeam 2.6s ease-in-out infinite;
+}
+
+.animate-kyc-float {
+  animation: kycSoftFloat 3.4s ease-in-out infinite;
+}
+
+.animate-kyc-halo {
+  animation: kycHaloPulse 2.4s ease-in-out infinite;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
     animation-duration: 0.01ms !important;
