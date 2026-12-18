@@ -1,0 +1,6 @@
+{
+  "name": "VeriGuard KYC — Gestión y Auditoría de Identidad",
+  "description": "Plataforma corporativa para gestión, generación de enlaces seguros y auditoría de verificaciones de identidad (KYC) y validación facial.",
+  "requestFramePermissions": ["camera"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,707 @@
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import express from 'express';
+import type { Request, Response, NextFunction } from 'express';
+import { createServer as createViteServer } from 'vite';
+import type {
+  AuditDecision,
+  VerificationMetadata,
+  VerificationRecord,
+  VerificationStatus,
+} from './src/types/kyc.ts';
+
+const PORT = Number(process.env.PORT) || 3000;
+const IS_PROD = process.env.NODE_ENV === 'production';
+
+const DATA_DIR = path.resolve(process.cwd(), 'data');
+const MEDIA_DIR = path.join(DATA_DIR, 'media');
+const VERIFICATIONS_FILE = path.join(DATA_DIR, 'verifications.json');
+const SESSIONS_FILE = path.join(DATA_DIR, 'sessions.json');
+
+const ADMIN_EMAIL = (process.env.ADMIN_EMAIL || 'admin@sistema.com').trim().toLowerCase();
+const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || 'Admin2026*';
+const ADMIN_NAME = process.env.ADMIN_NAME || 'Auditor Principal';
+const ADMIN_ROLE = process.env.ADMIN_ROLE || 'Administrador de Cumplimiento KYC';
+
+interface StoredSession {
+  token: string;
+  email: string;
+  name: string;
+  role: string;
+  authenticatedAt: string;
+}
+
+interface StoredMediaManifest {
+  idFrontFile: string;
+  idFrontMime: string;
+  idBackFile: string;
+  idBackMime: string;
+  facialPhotoFile: string;
+  facialPhotoMime: string;
+  livenessVideoFile: string | null;
+  livenessVideoMime: string;
+  livenessVideoDurationMs: number;
+  livenessVideoSizeBytes: number;
+}
+
+interface PersistedVerificationRecord extends VerificationRecord {
+  mediaManifest?: StoredMediaManifest;
+}
+
+function ensureStorageDirs(): void {
+  fs.mkdirSync(DATA_DIR, { recursive: true });
+  fs.mkdirSync(MEDIA_DIR, { recursive: true });
+}
+
+function readJsonFile<T>(filePath: string, fallback: T): T {
+  try {
+    if (!fs.existsSync(filePath)) return fallback;
+    const raw = fs.readFileSync(filePath, 'utf-8');
+    return JSON.parse(raw) as T;
+  } catch {
+    return fallback;
+  }
+}
+
+function writeJsonAtomic(filePath: string, data: unknown): void {
+  ensureStorageDirs();
+  const tempPath = `${filePath}.${crypto.randomBytes(6).toString('hex')}.tmp`;
+  fs.writeFileSync(tempPath, JSON.stringify(data, null, 2), 'utf-8');
+  fs.renameSync(tempPath, filePath);
+}
+
+function loadRecords(): PersistedVerificationRecord[] {
+  return readJsonFile<PersistedVerificationRecord[]>(VERIFICATIONS_FILE, []);
+}
+
+function saveRecords(records: PersistedVerificationRecord[]): void {
+  writeJsonAtomic(VERIFICATIONS_FILE, records);
+}
+
+function loadSessions(): StoredSession[] {
+  return readJsonFile<StoredSession[]>(SESSIONS_FILE, []);
+}
+
+function saveSessions(sessions: StoredSession[]): void {
+  writeJsonAtomic(SESSIONS_FILE, sessions);
+}
+
+function resolveEffectiveStatus(
+  record: VerificationRecord,
+  nowMs = Date.now()
+): VerificationStatus {
+  if (record.status === 'pending') {
+    const expiresMs = new Date(record.expiresAt).getTime();
+    if (!Number.isNaN(expiresMs) && nowMs >= expiresMs) {
+      return 'expired';
+    }
+  }
+  return record.status;
+}
+
+function stripInternalFields(record: PersistedVerificationRecord): VerificationRecord {
+  const { mediaManifest: _manifest, ...publicFields } = record;
+  return {
+    ...publicFields,
+    status: resolveEffectiveStatus(publicFields),
+  };
+}
+
+function isSafeId(value: string): boolean {
+  return /^[A-Za-z0-9_-]{8,128}$/.test(value);
+}
+
+function generateCryptoToken(byteLength = 24): string {
+  return crypto.randomBytes(byteLength).toString('base64url');
+}
+
+function parseDataUrl(dataUrl: string): { mime: string; buffer: Buffer } | null {
+  if (typeof dataUrl !== 'string') return null;
+  const match = dataUrl.match(/^data:([^;]+);base64,(.+)$/);
+  if (!match) return null;
+  return {
+    mime: match[1],
+    buffer: Buffer.from(match[2], 'base64'),
+  };
+}
+
+function extensionForMime(mime: string, fallbackExt: string): string {
+  const lower = mime.toLowerCase();
+  if (lower.includes('jpeg') || lower.includes('jpg')) return 'jpg';
+  if (lower.includes('png')) return 'png';
+  if (lower.includes('webp')) return 'webp';
+  if (lower.includes('webm')) return 'webm';
+  if (lower.includes('mp4')) return 'mp4';
+  return fallbackExt;
+}
+
+function extractClientIp(req: Request): string {
+  const forwarded = req.headers['x-forwarded-for'];
+  if (typeof forwarded === 'string' && forwarded.trim()) {
+    return forwarded.split(',')[0].trim();
+  }
+  if (Array.isArray(forwarded) && forwarded.length > 0) {
+    return forwarded[0].trim();
+  }
+  return req.socket.remoteAddress || 'No disponible';
+}
+
+function extractBearerToken(req: Request): string | null {
+  const header = req.headers.authorization;
+  if (!header || !header.startsWith('Bearer ')) return null;
+  return header.slice('Bearer '.length).trim() || null;
+}
+
+interface AuthedRequest extends Request {
+  adminSession?: StoredSession;
+}
+
+function requireAdminAuth(req: AuthedRequest, res: Response, next: NextFunction): void {
+  const token = extractBearerToken(req);
+  if (!token) {
+    res.status(401).json({ error: 'Sesión administrativa requerida.' });
+    return;
+  }
+
+  const sessions = loadSessions();
+  const found = sessions.find((s) => s.token === token);
+  if (!found) {
+    res.status(401).json({ error: 'Sesión expirada o no válida. Inicia sesión nuevamente.' });
+    return;
+  }
+
+  req.adminSession = found;
+  next();
+}
+
+async function startServer(): Promise<void> {
+  ensureStorageDirs();
+
+  const app = express();
+  app.set('trust proxy', true);
+  app.use(express.json({ limit: '65mb' }));
+
+  // Healthcheck
+  app.get('/api/health', (_req, res) => {
+    res.json({ ok: true });
+  });
+
+  // --- AUTH ENDPOINTS ---
+  app.post('/api/auth/login', (req, res) => {
+    const email = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
+    const password = typeof req.body?.password === 'string' ? req.body.password : '';
+
+    if (email !== ADMIN_EMAIL || password !== ADMIN_PASSWORD) {
+      res.status(401).json({
+        error: 'Credenciales incorrectas. Verifica el correo electrónico y la contraseña.',
+      });
+      return;
+    }
+
+    const session: StoredSession = {
+      token: generateCryptoToken(32),
+      email: ADMIN_EMAIL,
+      name: ADMIN_NAME,
+      role: ADMIN_ROLE,
+      authenticatedAt: new Date().toISOString(),
+    };
+
+    const sessions = loadSessions().slice(-25);
+    sessions.push(session);
+    saveSessions(sessions);
+
+    res.json({
+      session: {
+        email: session.email,
+        name: session.name,
+        role: session.role,
+        authenticatedAt: session.authenticatedAt,
+        accessToken: session.token,
+      },
+    });
+  });
+
+  app.get('/api/auth/me', requireAdminAuth, (req: AuthedRequest, res) => {
+    const s = req.adminSession!;
+    res.json({
+      session: {
+        email: s.email,
+        name: s.name,
+        role: s.role,
+        authenticatedAt: s.authenticatedAt,
+        accessToken: s.token,
+      },
+    });
+  });
+
+  app.post('/api/auth/logout', (req, res) => {
+    const token = extractBearerToken(req);
+    if (token) {
+      const remaining = loadSessions().filter((s) => s.token !== token);
+      saveSessions(remaining);
+    }
+    res.json({ ok: true });
+  });
+
+  // --- ADMIN PROTECTED ENDPOINTS ---
+  app.get('/api/admin/verifications', requireAdminAuth, (_req, res) => {
+    const records = loadRecords()
+      .map(stripInternalFields)
+      .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+    res.json({ records });
+  });
+
+  app.post('/api/admin/verifications', requireAdminAuth, (req: AuthedRequest, res) => {
+    const caseName = typeof req.body?.caseName === 'string' ? req.body.caseName.trim() : '';
+    const expectedDocumentNumber =
+      typeof req.body?.expectedDocumentNumber === 'string'
+        ? req.body.expectedDocumentNumber.trim() || undefined
+        : undefined;
+    const validityMinutes = Number(req.body?.validityMinutes);
+    const singleUse = req.body?.singleUse !== false;
+
+    if (!caseName) {
+      res.status(400).json({ error: 'El nombre o referencia del caso es obligatorio.' });
+      return;
+    }
+    if (!Number.isFinite(validityMinutes) || validityMinutes < 1 || validityMinutes > 43200) {
+      res.status(400).json({ error: 'Tiempo de vigencia fuera de rango válido.' });
+      return;
+    }
+
+    const now = new Date();
+    const expires = new Date(now.getTime() + Math.round(validityMinutes) * 60_000);
+
+    const record: PersistedVerificationRecord = {
+      id: crypto.randomUUID(),
+      token: generateCryptoToken(24),
+      caseName,
+      expectedDocumentNumber,
+      createdAt: now.toISOString(),
+      expiresAt: expires.toISOString(),
+      validityMinutes: Math.round(validityMinutes),
+      singleUse,
+      status: 'pending',
+      createdBy: req.adminSession!.email,
+      hasMedia: false,
+    };
+
+    const records = loadRecords();
+    records.unshift(record);
+    saveRecords(records);
+
+    res.status(201).json({ record: stripInternalFields(record) });
+  });
+
+  app.get('/api/admin/verifications/:id', requireAdminAuth, (req, res) => {
+    const id = req.params.id;
+    if (!isSafeId(id)) {
+      res.status(400).json({ error: 'Identificador no válido.' });
+      return;
+    }
+    const found = loadRecords().find((r) => r.id === id);
+    if (!found) {
+      res.status(404).json({ error: 'Registro no encontrado.' });
+      return;
+    }
+    res.json({ record: stripInternalFields(found) });
+  });
+
+  app.post('/api/admin/verifications/:id/revoke', requireAdminAuth, (req, res) => {
+    const id = req.params.id;
+    if (!isSafeId(id)) {
+      res.status(400).json({ error: 'Identificador no válido.' });
+      return;
+    }
+    const records = loadRecords();
+    const index = records.findIndex((r) => r.id === id);
+    if (index === -1) {
+      res.status(404).json({ error: 'Registro no encontrado.' });
+      return;
+    }
+
+    records[index] = {
+      ...records[index],
+      status: 'revoked',
+      revokedAt: new Date().toISOString(),
+    };
+    saveRecords(records);
+
+    res.json({ record: stripInternalFields(records[index]) });
+  });
+
+  app.post('/api/admin/verifications/:id/decision', requireAdminAuth, (req: AuthedRequest, res) => {
+    const id = req.params.id;
+    if (!isSafeId(id)) {
+      res.status(400).json({ error: 'Identificador no válido.' });
+      return;
+    }
+    const status = req.body?.status;
+    const notes = typeof req.body?.notes === 'string' ? req.body.notes.trim() : '';
+
+    if (status !== 'approved' && status !== 'rejected') {
+      res.status(400).json({ error: 'Estado de dictamen no válido.' });
+      return;
+    }
+    if (status === 'rejected' && !notes) {
+      res.status(400).json({ error: 'Debes indicar un motivo al rechazar la verificación.' });
+      return;
+    }
+
+    const records = loadRecords();
+    const index = records.findIndex((r) => r.id === id);
+    if (index === -1) {
+      res.status(404).json({ error: 'Registro no encontrado.' });
+      return;
+    }
+
+    const decision: AuditDecision = {
+      status,
+      reviewedBy: req.adminSession!.email,
+      reviewedAt: new Date().toISOString(),
+      notes,
+    };
+
+    records[index] = {
+      ...records[index],
+      status,
+      audit: decision,
+    };
+    saveRecords(records);
+
+    res.json({ record: stripInternalFields(records[index]) });
+  });
+
+  app.delete('/api/admin/verifications/:id', requireAdminAuth, (req, res) => {
+    const id = req.params.id;
+    if (!isSafeId(id)) {
+      res.status(400).json({ error: 'Identificador no válido.' });
+      return;
+    }
+    const records = loadRecords();
+    const remaining = records.filter((r) => r.id !== id);
+    saveRecords(remaining);
+
+    const recordMediaDir = path.join(MEDIA_DIR, path.basename(id));
+    if (fs.existsSync(recordMediaDir)) {
+      fs.rmSync(recordMediaDir, { recursive: true, force: true });
+    }
+    res.json({ ok: true });
+  });
+
+  app.get('/api/admin/verifications/:id/media/:asset', requireAdminAuth, (req, res) => {
+    const { id, asset } = req.params;
+    if (!isSafeId(id)) {
+      res.status(400).json({ error: 'Identificador no válido.' });
+      return;
+    }
+    const found = loadRecords().find((r) => r.id === id);
+    if (!found?.mediaManifest) {
+      res.status(404).json({ error: 'Archivo multimedia no encontrado.' });
+      return;
+    }
+
+    const manifest = found.mediaManifest;
+    let fileName: string | null = null;
+    let mimeType = 'application/octet-stream';
+
+    if (asset === 'idFront') {
+      fileName = manifest.idFrontFile;
+      mimeType = manifest.idFrontMime;
+    } else if (asset === 'idBack') {
+      fileName = manifest.idBackFile;
+      mimeType = manifest.idBackMime;
+    } else if (asset === 'facialPhoto') {
+      fileName = manifest.facialPhotoFile;
+      mimeType = manifest.facialPhotoMime;
+    } else if (asset === 'livenessVideo') {
+      fileName = manifest.livenessVideoFile;
+      mimeType = manifest.livenessVideoMime || 'video/webm';
+    } else {
+      res.status(400).json({ error: 'Tipo de recurso no soportado.' });
+      return;
+    }
+
+    if (!fileName) {
+      res.status(404).json({ error: 'Recurso no disponible para este expediente.' });
+      return;
+    }
+
+    const fullPath = path.join(MEDIA_DIR, path.basename(id), path.basename(fileName));
+    if (!fs.existsSync(fullPath)) {
+      res.status(404).json({ error: 'Archivo físico no encontrado.' });
+      return;
+    }
+
+    res.setHeader('Content-Type', mimeType);
+    res.sendFile(fullPath);
+  });
+
+  app.get('/api/admin/verifications/:id/export', requireAdminAuth, (req, res) => {
+    const id = req.params.id;
+    if (!isSafeId(id)) {
+      res.status(400).json({ error: 'Identificador no válido.' });
+      return;
+    }
+    const found = loadRecords().find((r) => r.id === id);
+    if (!found) {
+      res.status(404).json({ error: 'Expediente no encontrado.' });
+      return;
+    }
+
+    let assets: Record<string, string | null> | null = null;
+    if (found.mediaManifest) {
+      const baseDir = path.join(MEDIA_DIR, path.basename(id));
+      const readDataUrl = (file: string | null, mime: string): string | null => {
+        if (!file) return null;
+        const p = path.join(baseDir, path.basename(file));
+        if (!fs.existsSync(p)) return null;
+        return `data:${mime};base64,${fs.readFileSync(p).toString('base64')}`;
+      };
+
+      assets = {
+        idFrontDataUrl: readDataUrl(found.mediaManifest.idFrontFile, found.mediaManifest.idFrontMime),
+        idBackDataUrl: readDataUrl(found.mediaManifest.idBackFile, found.mediaManifest.idBackMime),
+        facialPhotoDataUrl: readDataUrl(
+          found.mediaManifest.facialPhotoFile,
+          found.mediaManifest.facialPhotoMime
+        ),
+        livenessVideoDataUrl: readDataUrl(
+          found.mediaManifest.livenessVideoFile,
+          found.mediaManifest.livenessVideoMime || 'video/webm'
+        ),
+        livenessVideoMimeType: found.mediaManifest.livenessVideoMime,
+      };
+    }
+
+    res.json({
+      schemaVersion: '1.0',
+      exportedAt: new Date().toISOString(),
+      verification: stripInternalFields(found),
+      assets,
+    });
+  });
+
+  // --- PUBLIC VERIFICATION ENDPOINTS (/verificar/:token) ---
+  app.get('/api/public/verifications/:token', (req, res) => {
+    const token = req.params.token;
+    if (!isSafeId(token)) {
+      res.json({ valid: false, reason: 'not_found' });
+      return;
+    }
+
+    const found = loadRecords().find((r) => r.token === token);
+    if (!found) {
+      res.json({ valid: false, reason: 'not_found' });
+      return;
+    }
+
+    const effective = resolveEffectiveStatus(found);
+    const sanitizedRecord = {
+      id: found.id,
+      token: found.token,
+      caseName: found.caseName,
+      createdAt: found.createdAt,
+      expiresAt: found.expiresAt,
+      validityMinutes: found.validityMinutes,
+      singleUse: found.singleUse,
+      status: effective,
+      createdBy: '',
+      hasMedia: found.hasMedia,
+    };
+
+    if (effective === 'revoked') {
+      res.json({ valid: false, reason: 'revoked', record: sanitizedRecord });
+      return;
+    }
+
+    if (
+      found.singleUse &&
+      (effective === 'completed' || effective === 'approved' || effective === 'rejected')
+    ) {
+      res.json({ valid: false, reason: 'used', record: sanitizedRecord });
+      return;
+    }
+
+    const expiresMs = new Date(found.expiresAt).getTime();
+    if (Date.now() >= expiresMs) {
+      res.json({ valid: false, reason: 'expired', record: { ...sanitizedRecord, status: 'expired' } });
+      return;
+    }
+
+    res.json({ valid: true, record: sanitizedRecord });
+  });
+
+  app.post('/api/public/verifications/:token/opened', (req, res) => {
+    const token = req.params.token;
+    if (!isSafeId(token)) {
+      res.status(400).json({ error: 'Token no válido.' });
+      return;
+    }
+
+    const records = loadRecords();
+    const idx = records.findIndex((r) => r.token === token);
+    if (idx !== -1 && !records[idx].openedAt) {
+      records[idx] = {
+        ...records[idx],
+        openedAt:
+          typeof req.body?.openedAt === 'string'
+            ? req.body.openedAt
+            : new Date().toISOString(),
+      };
+      saveRecords(records);
+    }
+    res.json({ ok: true });
+  });
+
+  app.post('/api/public/verifications/:token/submit', (req, res) => {
+    const token = req.params.token;
+    if (!isSafeId(token)) {
+      res.status(400).json({ error: 'Token de verificación no válido.' });
+      return;
+    }
+
+    const records = loadRecords();
+    const index = records.findIndex((r) => r.token === token);
+    if (index === -1) {
+      res.status(404).json({ error: 'El enlace de verificación no existe.' });
+      return;
+    }
+
+    const existing = records[index];
+    const effective = resolveEffectiveStatus(existing);
+    if (effective === 'revoked') {
+      res.status(410).json({ error: 'Este enlace fue revocado por el administrador.' });
+      return;
+    }
+    if (
+      existing.singleUse &&
+      (effective === 'completed' || effective === 'approved' || effective === 'rejected')
+    ) {
+      res.status(409).json({ error: 'Este enlace de uso único ya fue utilizado.' });
+      return;
+    }
+    if (Date.now() >= new Date(existing.expiresAt).getTime()) {
+      res.status(410).json({ error: 'El enlace de verificación ha expirado.' });
+      return;
+    }
+
+    const metadata = req.body?.metadata as VerificationMetadata | undefined;
+    const idFrontParsed = parseDataUrl(req.body?.media?.idFrontDataUrl);
+    const idBackParsed = parseDataUrl(req.body?.media?.idBackDataUrl);
+    const facialParsed = parseDataUrl(req.body?.media?.facialPhotoDataUrl);
+    const videoParsed = req.body?.media?.livenessVideoDataUrl
+      ? parseDataUrl(req.body.media.livenessVideoDataUrl)
+      : null;
+
+    if (!metadata || !idFrontParsed || !idBackParsed || !facialParsed) {
+      res.status(400).json({
+        error: 'Faltan fotografías o metadatos requeridos para completar la verificación.',
+      });
+      return;
+    }
+
+    const recordMediaDir = path.join(MEDIA_DIR, path.basename(existing.id));
+    fs.mkdirSync(recordMediaDir, { recursive: true });
+
+    const idFrontFile = `id_front.${extensionForMime(idFrontParsed.mime, 'jpg')}`;
+    const idBackFile = `id_back.${extensionForMime(idBackParsed.mime, 'jpg')}`;
+    const facialPhotoFile = `facial_photo.${extensionForMime(facialParsed.mime, 'jpg')}`;
+
+    fs.writeFileSync(path.join(recordMediaDir, idFrontFile), idFrontParsed.buffer);
+    fs.writeFileSync(path.join(recordMediaDir, idBackFile), idBackParsed.buffer);
+    fs.writeFileSync(path.join(recordMediaDir, facialPhotoFile), facialParsed.buffer);
+
+    let livenessVideoFile: string | null = null;
+    const livenessVideoMime =
+      typeof req.body?.media?.livenessVideoMimeType === 'string' &&
+      req.body.media.livenessVideoMimeType
+        ? req.body.media.livenessVideoMimeType
+        : videoParsed?.mime || 'video/webm';
+    const livenessVideoDurationMs = Number(req.body?.media?.livenessVideoDurationMs) || 0;
+    let livenessVideoSizeBytes = 0;
+
+    if (videoParsed) {
+      livenessVideoFile = `liveness_video.${extensionForMime(livenessVideoMime, 'webm')}`;
+      fs.writeFileSync(path.join(recordMediaDir, livenessVideoFile), videoParsed.buffer);
+      livenessVideoSizeBytes = videoParsed.buffer.length;
+    }
+
+    const submittedAt = metadata.submittedAt || new Date().toISOString();
+    const openedAt = existing.openedAt || metadata.openedAt || submittedAt;
+    const openedMs = new Date(openedAt).getTime();
+    const submittedMs = new Date(submittedAt).getTime();
+    const durationSeconds =
+      !Number.isNaN(openedMs) && !Number.isNaN(submittedMs)
+        ? Math.max(1, Math.round((submittedMs - openedMs) / 1000))
+        : metadata.durationSeconds;
+
+    const serverFallbackIp = extractClientIp(req);
+    const resolvedPublicIp =
+      metadata.ipSource === 'ipify' && metadata.publicIp && !metadata.publicIp.includes('Consultando')
+        ? metadata.publicIp
+        : serverFallbackIp;
+
+    const updatedRecord: PersistedVerificationRecord = {
+      ...existing,
+      status: 'completed',
+      openedAt,
+      submittedAt,
+      hasMedia: true,
+      metadata: {
+        ...metadata,
+        publicIp: resolvedPublicIp,
+        openedAt,
+        submittedAt,
+        durationSeconds,
+      },
+      mediaSummary: {
+        livenessVideoMimeType: livenessVideoMime,
+        livenessVideoDurationMs,
+        livenessVideoSizeBytes,
+      },
+      mediaManifest: {
+        idFrontFile,
+        idFrontMime: idFrontParsed.mime,
+        idBackFile,
+        idBackMime: idBackParsed.mime,
+        facialPhotoFile,
+        facialPhotoMime: facialParsed.mime,
+        livenessVideoFile,
+        livenessVideoMime,
+        livenessVideoDurationMs,
+        livenessVideoSizeBytes,
+      },
+    };
+
+    records[index] = updatedRecord;
+    saveRecords(records);
+
+    res.json({ record: stripInternalFields(updatedRecord) });
+  });
+
+  // --- FRONTEND SERVING (Vite dev middleware o dist/ estático en producción) ---
+  if (!IS_PROD) {
+    const vite = await createViteServer({
+      server: { middlewareMode: true },
+      appType: 'spa',
+    });
+    app.use(vite.middlewares);
+  } else {
+    const distDir = path.resolve(process.cwd(), 'dist');
+    app.use(express.static(distDir));
+    app.get('*', (_req, res) => {
+      res.sendFile(path.join(distDir, 'index.html'));
+    });
+  }
+
+  app.listen(PORT, '0.0.0.0', () => {
+    console.log(`[Fundación ULEP KYC] Servidor escuchando en http://0.0.0.0:${PORT}`);
+  });
+}
+
+startServer().catch((err) => {
+  console.error('Error al iniciar el servidor:', err);
+  process.exit(1);
+});
