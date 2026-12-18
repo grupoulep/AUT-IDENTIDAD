@@ -1,18 +1,28 @@
 import type { AdminSession } from '../types/kyc';
 
 /**
- * Credenciales de acceso inicial para entorno de demostración.
- * En el backend (`server.ts`) se pueden sobrescribir mediante variables de entorno:
- * `ADMIN_EMAIL` y `ADMIN_PASSWORD`.
+ * Configuración de acceso administrativo.
+ * En el backend (`server.ts`) las credenciales pueden sobrescribirse mediante
+ * variables de entorno `ADMIN_EMAIL` y `ADMIN_PASSWORD`.
  */
-export const DEMO_ADMIN_CREDENTIALS = {
-  email: 'admin@sistema.com',
-  password: 'Admin2026*',
-  name: 'Auditor Principal',
+const ADMIN_PROFILE = {
+  email: 'fundacionulep@gmail.com',
+  name: 'Fundación ULEP',
   role: 'Administrador de Cumplimiento KYC',
 } as const;
 
+const FALLBACK_PASSWORD_SALT = 'ulep-kyc-v1:';
+const FALLBACK_PASSWORD_HASH =
+  'c4268e2f3e6c55357ddb7edad3a9d6bb21334aa6e34c76d309f5c45dd003c95f';
+
 const SESSION_STORAGE_KEY = 'veriguard_kyc_admin_session_v1';
+const API_BASE = (import.meta.env.VITE_API_BASE_URL || '').replace(/\/+$/, '');
+
+async function sha256Hex(value: string): Promise<string> {
+  const bytes = new TextEncoder().encode(value);
+  const digest = await crypto.subtle.digest('SHA-256', bytes);
+  return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, '0')).join('');
+}
 
 export interface LoginResult {
   success: boolean;
@@ -42,7 +52,7 @@ export async function loginAdmin(
   const email = emailInput.trim().toLowerCase();
 
   try {
-    const response = await fetch('/api/auth/login', {
+    const response = await fetch(`${API_BASE}/api/auth/login`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ email, password: passwordInput }),
@@ -66,9 +76,9 @@ export async function loginAdmin(
     // Fallback local si la aplicación se ejecuta como sitio estático sin backend Express
   }
 
+  const candidateHash = await sha256Hex(`${FALLBACK_PASSWORD_SALT}${passwordInput}`);
   const isValid =
-    email === DEMO_ADMIN_CREDENTIALS.email.toLowerCase() &&
-    passwordInput === DEMO_ADMIN_CREDENTIALS.password;
+    email === ADMIN_PROFILE.email.toLowerCase() && candidateHash === FALLBACK_PASSWORD_HASH;
 
   if (!isValid) {
     return {
@@ -79,14 +89,14 @@ export async function loginAdmin(
 
   const randomBytes = new Uint8Array(24);
   crypto.getRandomValues(randomBytes);
-  const demoToken = Array.from(randomBytes, (b) => b.toString(16).padStart(2, '0')).join('');
+  const localToken = Array.from(randomBytes, (b) => b.toString(16).padStart(2, '0')).join('');
 
   const session: AdminSession = {
-    email: DEMO_ADMIN_CREDENTIALS.email,
-    name: DEMO_ADMIN_CREDENTIALS.name,
-    role: DEMO_ADMIN_CREDENTIALS.role,
+    email: ADMIN_PROFILE.email,
+    name: ADMIN_PROFILE.name,
+    role: ADMIN_PROFILE.role,
     authenticatedAt: new Date().toISOString(),
-    accessToken: `local_${demoToken}`,
+    accessToken: `local_${localToken}`,
   };
 
   persistSession(session, rememberSession);
@@ -116,7 +126,7 @@ export async function verifyStoredAdminSession(): Promise<AdminSession | null> {
   if (!stored) return null;
 
   try {
-    const res = await fetch('/api/auth/me', {
+    const res = await fetch(`${API_BASE}/api/auth/me`, {
       headers: { Authorization: `Bearer ${stored.accessToken}` },
     });
     const contentType = res.headers.get('content-type') || '';
@@ -140,7 +150,7 @@ export async function verifyStoredAdminSession(): Promise<AdminSession | null> {
 export function logoutAdmin(): void {
   const token = getStoredAccessToken();
   if (token) {
-    fetch('/api/auth/logout', {
+    fetch(`${API_BASE}/api/auth/logout`, {
       method: 'POST',
       headers: { Authorization: `Bearer ${token}` },
     }).catch(() => {

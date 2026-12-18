@@ -15,7 +15,7 @@ export function BrandLogo({ size = 'md', className = '' }: BrandLogoProps) {
       className={`relative overflow-hidden bg-white shrink-0 flex items-center justify-center ${SIZE_CLASSES[size]} ${className}`}
     >
       <img
-        src="/assets/aistudio/FUN_FONDO_BLANCO_56fb40e1.png"
+        src={`${import.meta.env.BASE_URL}assets/aistudio/FUN_FONDO_BLANCO_56fb40e1.png`}
         alt="Fundación ULEP"
         className="w-full h-full object-cover object-center select-none pointer-events-none"
       />

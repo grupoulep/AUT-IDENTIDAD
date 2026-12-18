@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { Eye, EyeOff, Lock, ArrowRight, AlertCircle } from 'lucide-react';
-import { DEMO_ADMIN_CREDENTIALS, loginAdmin } from '../../services/authService';
+import { loginAdmin } from '../../services/authService';
 import type { AdminSession } from '../../types/kyc';
 import { BrandLogo } from '../BrandLogo';
 
@@ -36,12 +36,6 @@ export function LoginScreen({ onLoginSuccess }: LoginScreenProps) {
     } finally {
       setSubmitting(false);
     }
-  };
-
-  const handleFillDemo = () => {
-    setEmail(DEMO_ADMIN_CREDENTIALS.email);
-    setPassword(DEMO_ADMIN_CREDENTIALS.password);
-    setError(null);
   };
 
   return (
@@ -83,7 +77,7 @@ export function LoginScreen({ onLoginSuccess }: LoginScreenProps) {
                 autoComplete="username"
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
-                placeholder="admin@sistema.com"
+                placeholder="correo@organizacion.com"
                 className="w-full h-11 px-3.5 rounded-lg border border-blue-200 bg-white text-sm text-[#0B1F4B] placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#0033A0]/20 focus:border-[#0033A0] transition-colors"
               />
             </div>
@@ -147,24 +141,6 @@ export function LoginScreen({ onLoginSuccess }: LoginScreenProps) {
               {!submitting && <ArrowRight className="w-4 h-4" />}
             </button>
           </form>
-
-          <div className="mt-6 pt-5 border-t border-blue-100">
-            <div className="flex items-start justify-between gap-3">
-              <div className="text-xs text-slate-500 space-y-1">
-                <p className="font-medium text-[#0B1F4B]">Entorno de demostración</p>
-                <p className="font-mono text-slate-600">
-                  {DEMO_ADMIN_CREDENTIALS.email} / {DEMO_ADMIN_CREDENTIALS.password}
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={handleFillDemo}
-                className="px-3 py-1.5 text-xs font-medium text-[#0033A0] hover:bg-blue-50 rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-              >
-                Completar datos
-              </button>
-            </div>
-          </div>
         </div>
       </main>
 

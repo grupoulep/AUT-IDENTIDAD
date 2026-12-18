@@ -1,0 +1,23 @@
+services:
+  - type: web
+    name: fundacion-ulep-kyc
+    runtime: node
+    plan: starter
+    buildCommand: npm ci && npm run build
+    startCommand: npm start
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: PORT
+        value: "3000"
+      - key: DATA_DIR
+        value: /var/data
+      - key: ADMIN_EMAIL
+        value: fundacionulep@gmail.com
+      - key: ADMIN_PASSWORD
+        sync: false
+    disk:
+      name: kyc-data
+      mountPath: /var/data
+      sizeGB: 5

@@ -679,7 +679,11 @@ export class RestApiStorageAdapter implements IVerificationStorageAdapter {
   }
 }
 
-export const storageService: IVerificationStorageAdapter = new RestApiStorageAdapter('/api');
+const API_ORIGIN = (import.meta.env.VITE_API_BASE_URL || '').replace(/\/+$/, '');
+
+export const storageService: IVerificationStorageAdapter = new RestApiStorageAdapter(
+  `${API_ORIGIN}/api`
+);
 
 export function revokeMediaUrls(urls: VerificationMediaUrls | null): void {
   if (!urls) return;
@@ -693,5 +697,10 @@ export function revokeMediaUrls(urls: VerificationMediaUrls | null): void {
 
 export function buildPublicVerificationUrl(token: string): string {
   const origin = typeof window !== 'undefined' ? window.location.origin : '';
-  return `${origin}/verificar/${token}`;
+  const rawBase = import.meta.env.BASE_URL || '/';
+  const normalizedBase =
+    rawBase === '/' || rawBase === './'
+      ? '/'
+      : `${rawBase.startsWith('/') ? rawBase : `/${rawBase}`}`.replace(/\/?$/, '/');
+  return `${origin}${normalizedBase}verificar/${encodeURIComponent(token)}`;
 }

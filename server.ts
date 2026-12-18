@@ -1,9 +1,9 @@
+import 'dotenv/config';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import express from 'express';
 import type { Request, Response, NextFunction } from 'express';
-import { createServer as createViteServer } from 'vite';
 import type {
   AuditDecision,
   VerificationMetadata,
@@ -14,15 +14,38 @@ import type {
 const PORT = Number(process.env.PORT) || 3000;
 const IS_PROD = process.env.NODE_ENV === 'production';
 
-const DATA_DIR = path.resolve(process.cwd(), 'data');
+const DATA_DIR = process.env.DATA_DIR
+  ? path.resolve(process.env.DATA_DIR)
+  : path.resolve(process.cwd(), 'data');
 const MEDIA_DIR = path.join(DATA_DIR, 'media');
 const VERIFICATIONS_FILE = path.join(DATA_DIR, 'verifications.json');
 const SESSIONS_FILE = path.join(DATA_DIR, 'sessions.json');
+const CORS_ORIGINS = (process.env.CORS_ORIGIN || '')
+  .split(',')
+  .map((item) => item.trim())
+  .filter(Boolean);
 
-const ADMIN_EMAIL = (process.env.ADMIN_EMAIL || 'admin@sistema.com').trim().toLowerCase();
-const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || 'Admin2026*';
-const ADMIN_NAME = process.env.ADMIN_NAME || 'Auditor Principal';
+const ADMIN_EMAIL = (process.env.ADMIN_EMAIL || 'fundacionulep@gmail.com').trim().toLowerCase();
+const ADMIN_PASSWORD_ENV = process.env.ADMIN_PASSWORD;
+const DEFAULT_PASSWORD_SALT = 'ulep-kyc-v1:';
+const DEFAULT_PASSWORD_HASH = 'c4268e2f3e6c55357ddb7edad3a9d6bb21334aa6e34c76d309f5c45dd003c95f';
+const ADMIN_NAME = process.env.ADMIN_NAME || 'Fundación ULEP';
 const ADMIN_ROLE = process.env.ADMIN_ROLE || 'Administrador de Cumplimiento KYC';
+
+function verifyAdminPassword(candidate: string): boolean {
+  if (typeof candidate !== 'string' || !candidate) return false;
+  if (ADMIN_PASSWORD_ENV) {
+    const a = crypto.createHash('sha256').update(candidate).digest();
+    const b = crypto.createHash('sha256').update(ADMIN_PASSWORD_ENV).digest();
+    return crypto.timingSafeEqual(a, b);
+  }
+  const actual = crypto
+    .createHash('sha256')
+    .update(`${DEFAULT_PASSWORD_SALT}${candidate}`)
+    .digest();
+  const expected = Buffer.from(DEFAULT_PASSWORD_HASH, 'hex');
+  return actual.length === expected.length && crypto.timingSafeEqual(actual, expected);
+}
 
 interface StoredSession {
   token: string;
@@ -180,6 +203,22 @@ async function startServer(): Promise<void> {
 
   const app = express();
   app.set('trust proxy', true);
+  if (CORS_ORIGINS.length > 0) {
+    app.use((req, res, next) => {
+      const origin = req.headers.origin;
+      if (origin && (CORS_ORIGINS.includes('*') || CORS_ORIGINS.includes(origin))) {
+        res.setHeader('Access-Control-Allow-Origin', origin);
+        res.setHeader('Vary', 'Origin');
+        res.setHeader('Access-Control-Allow-Methods', 'GET,POST,DELETE,OPTIONS');
+        res.setHeader('Access-Control-Allow-Headers', 'Content-Type,Authorization');
+      }
+      if (req.method === 'OPTIONS') {
+        res.status(204).end();
+        return;
+      }
+      next();
+    });
+  }
   app.use(express.json({ limit: '65mb' }));
 
   // Healthcheck
@@ -192,7 +231,7 @@ async function startServer(): Promise<void> {
     const email = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
     const password = typeof req.body?.password === 'string' ? req.body.password : '';
 
-    if (email !== ADMIN_EMAIL || password !== ADMIN_PASSWORD) {
+    if (email !== ADMIN_EMAIL || !verifyAdminPassword(password)) {
       res.status(401).json({
         error: 'Credenciales incorrectas. Verifica el correo electrónico y la contraseña.',
       });
@@ -683,6 +722,7 @@ async function startServer(): Promise<void> {
 
   // --- FRONTEND SERVING (Vite dev middleware o dist/ estático en producción) ---
   if (!IS_PROD) {
+    const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
       server: { middlewareMode: true },
       appType: 'spa',
