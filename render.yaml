@@ -2,7 +2,7 @@ services:
   - type: web
     name: fundacion-ulep-kyc
     runtime: node
-    plan: starter
+    plan: free
     buildCommand: npm install --include=dev && npm run build
     startCommand: npm start
     healthCheckPath: /api/health
@@ -11,13 +11,13 @@ services:
         value: 22.20.0
       - key: NODE_ENV
         value: production
-      - key: DATA_DIR
-        value: /var/data
       - key: ADMIN_EMAIL
         value: fundacionulep@gmail.com
       - key: CORS_ORIGIN
         value: https://kyc.fundacionulep.fun
-    disk:
-      name: kyc-data
-      mountPath: /var/data
-      sizeGB: 5
+      - key: SUPABASE_URL
+        sync: false
+      - key: SUPABASE_SERVICE_ROLE_KEY
+        sync: false
+      - key: SUPABASE_STORAGE_BUCKET
+        value: kyc-media

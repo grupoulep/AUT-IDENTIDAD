@@ -13,6 +13,7 @@ import {
   Clock,
   FileSearch,
   AlertTriangle,
+  Trash2,
 } from 'lucide-react';
 import type { DashboardMetrics, VerificationRecord, VerificationStatus } from '../../types/kyc';
 import { buildPublicVerificationUrl, resolveEffectiveStatus } from '../../services/storageService';
@@ -26,6 +27,7 @@ interface VerificationsOverviewProps {
   loading: boolean;
   onOpenAudit: (record: VerificationRecord) => void;
   onRevokeLink: (id: string) => Promise<void>;
+  onDeleteRecord: (id: string) => Promise<void>;
   onNavigateToGenerator: () => void;
   onNavigateToTestMode: () => void;
   onOpenPublicRoute: (token: string) => void;
@@ -94,6 +96,7 @@ export function VerificationsOverview({
   loading,
   onOpenAudit,
   onRevokeLink,
+  onDeleteRecord,
   onNavigateToGenerator,
   onNavigateToTestMode,
   onOpenPublicRoute,
@@ -103,6 +106,8 @@ export function VerificationsOverview({
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [confirmRevokeId, setConfirmRevokeId] = useState<string | null>(null);
   const [revokingId, setRevokingId] = useState<string | null>(null);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
 
   const filteredRecords = useMemo(() => {
     const query = searchQuery.trim().toLowerCase();
@@ -147,6 +152,16 @@ export function VerificationsOverview({
       setConfirmRevokeId(null);
     } finally {
       setRevokingId(null);
+    }
+  };
+
+  const handleConfirmDelete = async (id: string) => {
+    setDeletingId(id);
+    try {
+      await onDeleteRecord(id);
+      setConfirmDeleteId(null);
+    } finally {
+      setDeletingId(null);
     }
   };
 
@@ -407,14 +422,51 @@ export function VerificationsOverview({
                               ) : (
                                 <button
                                   type="button"
-                                  onClick={() => setConfirmRevokeId(record.id)}
+                                  onClick={() => {
+                                    setConfirmDeleteId(null);
+                                    setConfirmRevokeId(record.id);
+                                  }}
                                   title="Revocar enlace"
-                                  className="p-1.5 rounded-lg border border-slate-200 bg-white text-slate-500 hover:text-red-700 hover:border-red-200 transition-colors cursor-pointer"
+                                  className="p-1.5 rounded-lg border border-slate-200 bg-white text-slate-500 hover:text-amber-700 hover:border-amber-200 transition-colors cursor-pointer"
                                 >
                                   <Ban className="w-3.5 h-3.5" />
                                 </button>
                               )}
                             </>
+                          )}
+
+                          {confirmDeleteId === record.id ? (
+                            <div className="inline-flex items-center gap-1">
+                              <button
+                                type="button"
+                                disabled={deletingId === record.id}
+                                onClick={() => handleConfirmDelete(record.id)}
+                                className="px-2.5 py-1.5 rounded-lg bg-red-600 text-white text-xs font-medium hover:bg-red-700 transition-colors cursor-pointer disabled:opacity-60"
+                              >
+                                {deletingId === record.id ? 'Eliminando...' : 'Eliminar'}
+                              </button>
+                              <button
+                                type="button"
+                                disabled={deletingId === record.id}
+                                onClick={() => setConfirmDeleteId(null)}
+                                className="px-2 py-1.5 rounded-lg text-xs text-slate-500 hover:bg-slate-100 cursor-pointer"
+                              >
+                                Cancelar
+                              </button>
+                            </div>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setConfirmRevokeId(null);
+                                setConfirmDeleteId(record.id);
+                              }}
+                              title={`Eliminar registro de ${record.caseName}`}
+                              aria-label={`Eliminar registro de ${record.caseName}`}
+                              className="p-1.5 rounded-lg border border-slate-200 bg-white text-slate-500 hover:text-red-700 hover:border-red-200 hover:bg-red-50/60 transition-colors cursor-pointer"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
                           )}
                         </div>
                       </td>

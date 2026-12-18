@@ -135,7 +135,19 @@ export default function App() {
 
   const handleRevokeLink = async (id: string) => {
     await storageService.revokeVerificationLink(id);
-    await refreshRecords();
+    await refreshRecords(true);
+  };
+
+  const handleDeleteRecord = async (id: string) => {
+    await storageService.deleteVerification(id);
+    try {
+      window.localStorage.removeItem(`ulep_audit_notes_draft_${id}`);
+    } catch {
+      // Ignorar
+    }
+    setRecords((prev) => prev.filter((item) => item.id !== id));
+    setSelectedAuditId((prev) => (prev === id ? null : prev));
+    await refreshRecords(true);
   };
 
   const handleOpenPublicRoute = (token: string) => {
@@ -201,6 +213,7 @@ export default function App() {
             auditorEmail={session.email}
             onBack={() => setSelectedAuditId(null)}
             onDecisionSaved={handleDecisionSaved}
+            onDeleteRecord={handleDeleteRecord}
           />
         ) : (
           <VerificationsOverview
@@ -209,6 +222,7 @@ export default function App() {
             loading={loadingRecords}
             onOpenAudit={(rec) => setSelectedAuditId(rec.id)}
             onRevokeLink={handleRevokeLink}
+            onDeleteRecord={handleDeleteRecord}
             onNavigateToGenerator={() => handleSelectSection('generator')}
             onNavigateToTestMode={() => handleSelectSection('test_mode')}
             onOpenPublicRoute={handleOpenPublicRoute}

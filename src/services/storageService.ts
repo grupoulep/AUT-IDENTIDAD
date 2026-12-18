@@ -562,11 +562,15 @@ class IndexedDBStorageAdapter implements IVerificationStorageAdapter {
   }
 
   async deleteVerification(id: string): Promise<void> {
+    const existing = await this.getVerificationById(id).catch(() => null);
     const db = await this.openDb();
     await new Promise<void>((resolve, reject) => {
-      const tx = db.transaction([STORE_VERIFICATIONS, STORE_MEDIA], 'readwrite');
+      const tx = db.transaction([STORE_VERIFICATIONS, STORE_MEDIA, STORE_DRAFTS], 'readwrite');
       tx.objectStore(STORE_VERIFICATIONS).delete(id);
       tx.objectStore(STORE_MEDIA).delete(id);
+      if (existing?.token) {
+        tx.objectStore(STORE_DRAFTS).delete(existing.token);
+      }
       tx.oncomplete = () => resolve();
       tx.onerror = () => reject(tx.error ?? new Error('Error al eliminar verificación.'));
     });
@@ -986,6 +990,7 @@ export class RestApiStorageAdapter implements IVerificationStorageAdapter {
   }
 
   async deleteVerification(id: string): Promise<void> {
+    this.syncedIds.delete(id);
     const res = await this.requestJson<{ ok: boolean }>(
       `${this.baseUrl}/admin/verifications/${encodeURIComponent(id)}`,
       {

@@ -15,6 +15,7 @@ import {
   AlertCircle,
   Maximize2,
   VolumeX,
+  Trash2,
 } from 'lucide-react';
 import type {
   AuditDecision,
@@ -38,6 +39,7 @@ interface AuditDetailViewProps {
   auditorEmail: string;
   onBack: () => void;
   onDecisionSaved: (updated: VerificationRecord) => void;
+  onDeleteRecord: (id: string) => Promise<void>;
 }
 
 interface ZoomTarget {
@@ -60,10 +62,13 @@ export function AuditDetailView({
   auditorEmail,
   onBack,
   onDecisionSaved,
+  onDeleteRecord,
 }: AuditDetailViewProps) {
   const [mediaUrls, setMediaUrls] = useState<VerificationMediaUrls | null>(null);
   const [loadingMedia, setLoadingMedia] = useState(true);
   const [exporting, setExporting] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const [deleting, setDeleting] = useState(false);
 
   // Estado de Zoom Modal
   const [zoomTarget, setZoomTarget] = useState<ZoomTarget | null>(null);
@@ -298,16 +303,53 @@ export function AuditDetailView({
           </div>
         </div>
 
-        <div className="flex items-center gap-2.5 shrink-0">
+        <div className="flex flex-wrap items-center gap-2.5 shrink-0">
           <button
             type="button"
-            disabled={exporting}
+            disabled={exporting || deleting}
             onClick={handleDownloadJson}
             className="h-10 px-4 rounded-lg border border-blue-200 bg-white text-[#0033A0] text-xs font-semibold hover:bg-blue-50 transition-colors inline-flex items-center gap-2 whitespace-nowrap cursor-pointer disabled:opacity-60"
           >
             <Download className="w-4 h-4" />
             <span>{exporting ? 'Preparando JSON...' : 'Descargar expediente JSON'}</span>
           </button>
+
+          {confirmDelete ? (
+            <div className="inline-flex items-center gap-1.5">
+              <button
+                type="button"
+                disabled={deleting}
+                onClick={async () => {
+                  setDeleting(true);
+                  try {
+                    await onDeleteRecord(record.id);
+                  } finally {
+                    setDeleting(false);
+                  }
+                }}
+                className="h-10 px-3.5 rounded-lg bg-red-600 text-white text-xs font-semibold hover:bg-red-700 transition-colors cursor-pointer disabled:opacity-60"
+              >
+                {deleting ? 'Eliminando...' : 'Confirmar eliminación'}
+              </button>
+              <button
+                type="button"
+                disabled={deleting}
+                onClick={() => setConfirmDelete(false)}
+                className="h-10 px-3 rounded-lg border border-slate-200 bg-white text-xs font-medium text-slate-600 hover:bg-slate-50 cursor-pointer"
+              >
+                Cancelar
+              </button>
+            </div>
+          ) : (
+            <button
+              type="button"
+              onClick={() => setConfirmDelete(true)}
+              className="h-10 px-3.5 rounded-lg border border-red-200 bg-white text-red-700 text-xs font-semibold hover:bg-red-50 transition-colors inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+            >
+              <Trash2 className="w-4 h-4" />
+              <span>Eliminar</span>
+            </button>
+          )}
         </div>
       </div>
 
