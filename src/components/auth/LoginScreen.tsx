@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Eye, EyeOff, Lock, ArrowRight, AlertCircle } from 'lucide-react';
+import { Eye, EyeOff, ArrowRight, AlertCircle } from 'lucide-react';
 import { loginAdmin } from '../../services/authService';
 import type { AdminSession } from '../../types/kyc';
 import { BrandLogo } from '../BrandLogo';
@@ -42,25 +42,15 @@ export function LoginScreen({ onLoginSuccess }: LoginScreenProps) {
     <div className="min-h-screen bg-[#F4F8FF] flex flex-col justify-between px-4 py-6 sm:px-6 lg:px-8">
       <div className="w-full max-w-6xl mx-auto flex items-center justify-between bg-white border border-blue-100 rounded-xl px-5 py-3">
         <BrandLogo size="md" />
-        <span className="text-xs font-medium text-[#0033A0] whitespace-nowrap">
-          Acceso restringido a auditores
-        </span>
       </div>
 
       <main className="w-full max-w-[440px] mx-auto my-auto py-8">
         <div className="bg-white border border-blue-100 rounded-2xl p-6 sm:p-8 shadow-xs">
           <div className="mb-7 text-center flex flex-col items-center">
             <BrandLogo size="lg" className="mb-4" />
-            <div className="flex items-center gap-1.5 text-xs font-medium text-[#0033A0] mb-1.5">
-              <Lock className="w-3.5 h-3.5" />
-              <span>Consola de Administración KYC</span>
-            </div>
             <h1 className="text-2xl font-bold tracking-tight text-[#0B1F4B]">
               Iniciar sesión
             </h1>
-            <p className="mt-1.5 text-sm text-slate-600 leading-relaxed">
-              Accede al panel de gestión y auditoría de verificaciones de identidad.
-            </p>
           </div>
 
           <form onSubmit={handleSubmit} className="space-y-5" noValidate>
