@@ -139,3 +139,16 @@ export interface TestSimulationSnapshot {
   livenessVideoSizeBytes: number;
   livenessVideoDurationMs: number;
 }
+
+export interface VerificationDraft {
+  token: string;
+  step: 'intro' | 'id_front' | 'id_back' | 'facial';
+  metadata: VerificationMetadata;
+  idFrontBlob?: Blob | null;
+  idBackBlob?: Blob | null;
+  facialPhotoBlob?: Blob | null;
+  livenessVideoBlob?: Blob | null;
+  livenessVideoMimeType?: string;
+  livenessVideoDurationMs?: number;
+  updatedAt: string;
+}

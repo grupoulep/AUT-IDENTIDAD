@@ -25,7 +25,7 @@ import type {
   VerificationMediaBlobs,
   VerificationMetadata,
 } from '../../types/kyc';
-import { dataUrlToBlob, storageService } from '../../services/storageService';
+import { blobToDataUrl, dataUrlToBlob, storageService } from '../../services/storageService';
 import {
   createInitialMetadata,
   fetchPublicIp,
@@ -296,7 +296,51 @@ export function PublicVerificationFlow({
     };
   }, [livenessVideoPreviewUrl]);
 
-  // Validación inicial del token (solo en modo público)
+  const persistInstantDraft = useCallback(
+    (overrides?: {
+      step?: 'intro' | 'id_front' | 'id_back' | 'facial';
+      metadata?: VerificationMetadata;
+      idFrontBlob?: Blob | null;
+      idBackBlob?: Blob | null;
+      facialPhotoBlob?: Blob | null;
+      livenessVideoBlob?: Blob | null;
+      livenessVideoMimeType?: string;
+      livenessVideoDurationMs?: number;
+    }) => {
+      if (mode !== 'public' || !token) return;
+      const targetStep = overrides?.step ?? (step === 'submitted' ? 'facial' : step);
+      void storageService.saveDraft({
+        token,
+        step: targetStep,
+        metadata: overrides?.metadata ?? metadata,
+        idFrontBlob: overrides && 'idFrontBlob' in overrides ? overrides.idFrontBlob : idFrontBlob,
+        idBackBlob: overrides && 'idBackBlob' in overrides ? overrides.idBackBlob : idBackBlob,
+        facialPhotoBlob:
+          overrides && 'facialPhotoBlob' in overrides ? overrides.facialPhotoBlob : facialPhotoBlob,
+        livenessVideoBlob:
+          overrides && 'livenessVideoBlob' in overrides
+            ? overrides.livenessVideoBlob
+            : livenessVideoBlob,
+        livenessVideoMimeType: overrides?.livenessVideoMimeType ?? livenessVideoMimeType,
+        livenessVideoDurationMs: overrides?.livenessVideoDurationMs ?? livenessVideoDurationMs,
+        updatedAt: new Date().toISOString(),
+      });
+    },
+    [
+      mode,
+      token,
+      step,
+      metadata,
+      idFrontBlob,
+      idBackBlob,
+      facialPhotoBlob,
+      livenessVideoBlob,
+      livenessVideoMimeType,
+      livenessVideoDurationMs,
+    ]
+  );
+
+  // Validación inicial del token y recuperación automática de capturas previas (solo modo público)
   useEffect(() => {
     if (mode !== 'public') {
       setValidatingToken(false);
@@ -318,6 +362,51 @@ export function PublicVerificationFlow({
         setTokenResult(res);
         if (res.valid) {
           await storageService.markLinkOpened(token, metadata.openedAt);
+          const savedDraft = await storageService.loadDraft(token);
+          if (!cancelled && savedDraft) {
+            const [frontDataUrl, backDataUrl, facialDataUrl] = await Promise.all([
+              savedDraft.idFrontBlob ? blobToDataUrl(savedDraft.idFrontBlob) : Promise.resolve(null),
+              savedDraft.idBackBlob ? blobToDataUrl(savedDraft.idBackBlob) : Promise.resolve(null),
+              savedDraft.facialPhotoBlob
+                ? blobToDataUrl(savedDraft.facialPhotoBlob)
+                : Promise.resolve(null),
+            ]);
+            if (cancelled) return;
+
+            if (savedDraft.metadata) {
+              setMetadata((prev) => ({
+                ...prev,
+                ...savedDraft.metadata,
+                openedAt: savedDraft.metadata.openedAt || prev.openedAt,
+              }));
+            }
+            if (savedDraft.idFrontBlob && frontDataUrl) {
+              setIdFrontBlob(savedDraft.idFrontBlob);
+              setIdFrontUrl(frontDataUrl);
+            }
+            if (savedDraft.idBackBlob && backDataUrl) {
+              setIdBackBlob(savedDraft.idBackBlob);
+              setIdBackUrl(backDataUrl);
+            }
+            if (savedDraft.facialPhotoBlob && facialDataUrl) {
+              setFacialPhotoBlob(savedDraft.facialPhotoBlob);
+              setFacialPhotoUrl(facialDataUrl);
+            }
+            if (savedDraft.livenessVideoBlob) {
+              setLivenessVideoBlob(savedDraft.livenessVideoBlob);
+              setLivenessVideoMimeType(savedDraft.livenessVideoMimeType || 'video/webm');
+              setLivenessVideoDurationMs(savedDraft.livenessVideoDurationMs || 0);
+            }
+            if (savedDraft.step && savedDraft.step !== 'intro') {
+              setStep(savedDraft.step);
+            } else if (facialDataUrl) {
+              setStep('facial');
+            } else if (backDataUrl) {
+              setStep('id_back');
+            } else if (frontDataUrl) {
+              setStep('id_front');
+            }
+          }
         }
       })
       .finally(() => {
@@ -419,14 +508,16 @@ export function PublicVerificationFlow({
   }, [step, idFrontUrl, idBackUrl, facialPhotoUrl, startCamera, stopCamera, stopActiveRecorder]);
 
   const handleStartVerification = () => {
-    setMetadata((prev) => ({
-      ...prev,
+    const nextMeta: VerificationMetadata = {
+      ...metadata,
       stepTimestamps: {
-        ...prev.stepTimestamps,
+        ...metadata.stepTimestamps,
         startedAt: new Date().toISOString(),
       },
-    }));
+    };
+    setMetadata(nextMeta);
     setStep('id_front');
+    persistInstantDraft({ step: 'id_front', metadata: nextMeta });
   };
 
   const handleCaptureDocument = (side: 'front' | 'back') => {
@@ -438,19 +529,23 @@ export function PublicVerificationFlow({
       stopCamera();
 
       if (side === 'front') {
+        const nextMeta: VerificationMetadata = {
+          ...metadata,
+          stepTimestamps: { ...metadata.stepTimestamps, idFrontCapturedAt: nowIso },
+        };
         setIdFrontUrl(dataUrl);
         setIdFrontBlob(blob);
-        setMetadata((prev) => ({
-          ...prev,
-          stepTimestamps: { ...prev.stepTimestamps, idFrontCapturedAt: nowIso },
-        }));
+        setMetadata(nextMeta);
+        persistInstantDraft({ step: 'id_front', metadata: nextMeta, idFrontBlob: blob });
       } else {
+        const nextMeta: VerificationMetadata = {
+          ...metadata,
+          stepTimestamps: { ...metadata.stepTimestamps, idBackCapturedAt: nowIso },
+        };
         setIdBackUrl(dataUrl);
         setIdBackBlob(blob);
-        setMetadata((prev) => ({
-          ...prev,
-          stepTimestamps: { ...prev.stepTimestamps, idBackCapturedAt: nowIso },
-        }));
+        setMetadata(nextMeta);
+        persistInstantDraft({ step: 'id_back', metadata: nextMeta, idBackBlob: blob });
       }
     } catch {
       setSubmitError('No se pudo capturar la imagen. Intenta nuevamente.');
@@ -545,6 +640,10 @@ export function PublicVerificationFlow({
       }
 
       const nowIso = new Date().toISOString();
+      const nextMeta: VerificationMetadata = {
+        ...metadata,
+        stepTimestamps: { ...metadata.stepTimestamps, facialCapturedAt: nowIso },
+      };
       setFacialPhotoUrl(capturedStill.dataUrl);
       setFacialPhotoBlob(capturedStill.blob);
       setLivenessVideoBlob(videoBlob);
@@ -556,10 +655,15 @@ export function PublicVerificationFlow({
       }
       setLivenessVideoPreviewUrl(videoBlob ? URL.createObjectURL(videoBlob) : null);
 
-      setMetadata((prev) => ({
-        ...prev,
-        stepTimestamps: { ...prev.stepTimestamps, facialCapturedAt: nowIso },
-      }));
+      setMetadata(nextMeta);
+      persistInstantDraft({
+        step: 'facial',
+        metadata: nextMeta,
+        facialPhotoBlob: capturedStill.blob,
+        livenessVideoBlob: videoBlob,
+        livenessVideoMimeType: actualMime,
+        livenessVideoDurationMs: actualDurationMs,
+      });
     };
 
     const stopTimer = window.setTimeout(() => {
@@ -636,6 +740,12 @@ export function PublicVerificationFlow({
     setLivenessVideoDurationMs(0);
     setFacialProgress(0);
     setSubmitError(null);
+    persistInstantDraft({
+      step: 'facial',
+      facialPhotoBlob: null,
+      livenessVideoBlob: null,
+      livenessVideoDurationMs: 0,
+    });
   };
 
   const handleSubmitFinal = async () => {
@@ -1046,9 +1156,11 @@ export function PublicVerificationFlow({
                             if (isFront) {
                               setIdFrontUrl(null);
                               setIdFrontBlob(null);
+                              persistInstantDraft({ step: 'id_front', idFrontBlob: null });
                             } else {
                               setIdBackUrl(null);
                               setIdBackBlob(null);
+                              persistInstantDraft({ step: 'id_back', idBackBlob: null });
                             }
                           }}
                           className="h-12 rounded-xl border border-blue-200 bg-white text-[#0033A0] text-sm font-semibold hover:bg-blue-50 active:scale-[0.99] transition-all inline-flex items-center justify-center gap-2 cursor-pointer"
@@ -1058,7 +1170,11 @@ export function PublicVerificationFlow({
                         </button>
                         <button
                           type="button"
-                          onClick={() => setStep(isFront ? 'id_back' : 'facial')}
+                          onClick={() => {
+                            const nextStep = isFront ? 'id_back' : 'facial';
+                            setStep(nextStep);
+                            persistInstantDraft({ step: nextStep });
+                          }}
                           className="group h-12 rounded-xl bg-[#0033A0] text-white text-sm font-semibold hover:bg-[#00267A] active:scale-[0.99] shadow-sm shadow-[#0033A0]/20 transition-all inline-flex items-center justify-center gap-2 cursor-pointer"
                         >
                           <span>Continuar</span>

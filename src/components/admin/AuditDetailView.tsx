@@ -78,8 +78,17 @@ export function AuditDetailView({
   const [duration, setDuration] = useState<number>(0);
   const [facialTab, setFacialTab] = useState<'both' | 'photo' | 'video'>('both');
 
-  // Estado de Decisión del Auditor
-  const [notes, setNotes] = useState<string>(record.audit?.notes ?? '');
+  const notesDraftKey = `ulep_audit_notes_draft_${record.id}`;
+
+  // Estado de Decisión del Auditor (con autoguardado de borrador)
+  const [notes, setNotes] = useState<string>(() => {
+    if (record.audit?.notes) return record.audit.notes;
+    try {
+      return window.localStorage.getItem(notesDraftKey) ?? '';
+    } catch {
+      return '';
+    }
+  });
   const [savingDecision, setSavingDecision] = useState(false);
   const [decisionError, setDecisionError] = useState<string | null>(null);
   const [decisionFeedback, setDecisionFeedback] = useState<string | null>(null);
@@ -110,8 +119,28 @@ export function AuditDetailView({
   }, [record.id]);
 
   useEffect(() => {
-    setNotes(record.audit?.notes ?? '');
-  }, [record.id, record.audit?.notes]);
+    if (record.audit?.notes !== undefined) {
+      setNotes(record.audit.notes);
+      return;
+    }
+    try {
+      setNotes(window.localStorage.getItem(notesDraftKey) ?? '');
+    } catch {
+      setNotes('');
+    }
+  }, [record.id, record.audit?.notes, notesDraftKey]);
+
+  useEffect(() => {
+    try {
+      if (notes.trim()) {
+        window.localStorage.setItem(notesDraftKey, notes);
+      } else {
+        window.localStorage.removeItem(notesDraftKey);
+      }
+    } catch {
+      // Ignorar si localStorage está restringido
+    }
+  }, [notes, notesDraftKey]);
 
   const handleOpenZoom = (title: string, src: string) => {
     setZoomTarget({ title, src });
@@ -186,6 +215,11 @@ export function AuditDetailView({
         notes: notes.trim(),
       };
       const updated = await storageService.saveAuditDecision(record.id, decision);
+      try {
+        window.localStorage.removeItem(notesDraftKey);
+      } catch {
+        // Ignorar
+      }
       onDecisionSaved(updated);
       setDecisionFeedback(
         status === 'approved'

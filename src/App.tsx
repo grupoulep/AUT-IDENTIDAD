@@ -6,7 +6,12 @@ import {
   logoutAdmin,
   verifyStoredAdminSession,
 } from './services/authService';
-import { computeDashboardMetrics, storageService } from './services/storageService';
+import {
+  computeDashboardMetrics,
+  requestDurableBrowserStorage,
+  storageService,
+  subscribeStorageChanges,
+} from './services/storageService';
 import { navigateToPath, parseCurrentRoute, type AppRoute } from './utils/router';
 import { LoginScreen } from './components/auth/LoginScreen';
 import { AdminLayout, type AdminSection } from './components/admin/AdminLayout';
@@ -48,8 +53,15 @@ export default function App() {
     };
   }, [route.type]);
 
-  const refreshRecords = useCallback(async () => {
-    setLoadingRecords(true);
+  // Solicitar almacenamiento persistente del navegador desde el inicio
+  useEffect(() => {
+    requestDurableBrowserStorage();
+  }, []);
+
+  const refreshRecords = useCallback(async (silent = false) => {
+    if (!silent) {
+      setLoadingRecords(true);
+    }
     try {
       const list = await storageService.listVerifications();
       setRecords(list);
@@ -59,25 +71,47 @@ export default function App() {
         setSession(null);
       }
     } finally {
-      setLoadingRecords(false);
+      if (!silent) {
+        setLoadingRecords(false);
+      }
     }
   }, []);
 
   // Cargar registros solo cuando el administrador ha iniciado sesión y está en la vista admin
   useEffect(() => {
     if (route.type === 'admin' && session) {
-      void refreshRecords();
+      void refreshRecords(false);
     }
   }, [route.type, session, refreshRecords]);
 
-  // Refresco periódico suave para reflejar expiraciones de enlaces en la bandeja
+  // Sincronización instantánea entre pestañas, al volver al foco y cada 10 s
   useEffect(() => {
     if (route.type !== 'admin' || !session) return;
+
+    const unsubscribe = subscribeStorageChanges(() => {
+      void refreshRecords(true);
+    });
+
+    const handleFocusOrVisible = () => {
+      if (document.visibilityState === 'visible') {
+        void refreshRecords(true);
+      }
+    };
+
+    window.addEventListener('focus', handleFocusOrVisible);
+    document.addEventListener('visibilitychange', handleFocusOrVisible);
+
     const interval = window.setInterval(() => {
-      setRecords((prev) => [...prev]);
-    }, 15_000);
-    return () => window.clearInterval(interval);
-  }, [route.type, session]);
+      void refreshRecords(true);
+    }, 10_000);
+
+    return () => {
+      unsubscribe();
+      window.removeEventListener('focus', handleFocusOrVisible);
+      document.removeEventListener('visibilitychange', handleFocusOrVisible);
+      window.clearInterval(interval);
+    };
+  }, [route.type, session, refreshRecords]);
 
   const metrics = useMemo(() => computeDashboardMetrics(records), [records]);
 

@@ -14,16 +14,33 @@ import type {
 const PORT = Number(process.env.PORT) || 3000;
 const IS_PROD = process.env.NODE_ENV === 'production';
 
-const DATA_DIR = process.env.DATA_DIR
-  ? path.resolve(process.env.DATA_DIR)
-  : path.resolve(process.cwd(), 'data');
+function resolveWritableDataDir(): string {
+  const defaultDir = path.resolve(process.cwd(), 'data');
+  const configured = process.env.DATA_DIR ? path.resolve(process.env.DATA_DIR) : '';
+  if (!configured) return defaultDir;
+  try {
+    fs.mkdirSync(configured, { recursive: true });
+    fs.accessSync(configured, fs.constants.W_OK);
+    return configured;
+  } catch {
+    return defaultDir;
+  }
+}
+
+const DATA_DIR = resolveWritableDataDir();
 const MEDIA_DIR = path.join(DATA_DIR, 'media');
 const VERIFICATIONS_FILE = path.join(DATA_DIR, 'verifications.json');
 const SESSIONS_FILE = path.join(DATA_DIR, 'sessions.json');
-const CORS_ORIGINS = (process.env.CORS_ORIGIN || '')
-  .split(',')
-  .map((item) => item.trim())
-  .filter(Boolean);
+const DEFAULT_ALLOWED_ORIGINS = ['https://kyc.fundacionulep.fun'];
+const CORS_ORIGINS = Array.from(
+  new Set([
+    ...DEFAULT_ALLOWED_ORIGINS,
+    ...(process.env.CORS_ORIGIN || '')
+      .split(',')
+      .map((item) => item.trim())
+      .filter(Boolean),
+  ])
+);
 
 const ADMIN_EMAIL = (process.env.ADMIN_EMAIL || 'fundacionulep@gmail.com').trim().toLowerCase();
 const ADMIN_PASSWORD_ENV = process.env.ADMIN_PASSWORD;
@@ -56,11 +73,11 @@ interface StoredSession {
 }
 
 interface StoredMediaManifest {
-  idFrontFile: string;
+  idFrontFile: string | null;
   idFrontMime: string;
-  idBackFile: string;
+  idBackFile: string | null;
   idBackMime: string;
-  facialPhotoFile: string;
+  facialPhotoFile: string | null;
   facialPhotoMime: string;
   livenessVideoFile: string | null;
   livenessVideoMime: string;
@@ -70,6 +87,7 @@ interface StoredMediaManifest {
 
 interface PersistedVerificationRecord extends VerificationRecord {
   mediaManifest?: StoredMediaManifest;
+  draftStep?: 'intro' | 'id_front' | 'id_back' | 'facial';
 }
 
 function ensureStorageDirs(): void {
@@ -77,21 +95,45 @@ function ensureStorageDirs(): void {
   fs.mkdirSync(MEDIA_DIR, { recursive: true });
 }
 
-function readJsonFile<T>(filePath: string, fallback: T): T {
+function writeBufferAtomic(filePath: string, buffer: Buffer): void {
+  fs.mkdirSync(path.dirname(filePath), { recursive: true });
+  const tempPath = `${filePath}.${crypto.randomBytes(6).toString('hex')}.tmp`;
+  const fd = fs.openSync(tempPath, 'w');
   try {
-    if (!fs.existsSync(filePath)) return fallback;
-    const raw = fs.readFileSync(filePath, 'utf-8');
-    return JSON.parse(raw) as T;
-  } catch {
-    return fallback;
+    fs.writeSync(fd, buffer);
+    fs.fsyncSync(fd);
+  } finally {
+    fs.closeSync(fd);
   }
+  fs.renameSync(tempPath, filePath);
+}
+
+function readJsonFile<T>(filePath: string, fallback: T): T {
+  const candidates = [filePath, `${filePath}.bak`];
+  for (const candidate of candidates) {
+    try {
+      if (!fs.existsSync(candidate)) continue;
+      const raw = fs.readFileSync(candidate, 'utf-8');
+      if (!raw.trim()) continue;
+      return JSON.parse(raw) as T;
+    } catch {
+      // Intentar recuperar desde respaldo .bak
+    }
+  }
+  return fallback;
 }
 
 function writeJsonAtomic(filePath: string, data: unknown): void {
   ensureStorageDirs();
-  const tempPath = `${filePath}.${crypto.randomBytes(6).toString('hex')}.tmp`;
-  fs.writeFileSync(tempPath, JSON.stringify(data, null, 2), 'utf-8');
-  fs.renameSync(tempPath, filePath);
+  const payload = Buffer.from(JSON.stringify(data, null, 2), 'utf-8');
+  if (fs.existsSync(filePath)) {
+    try {
+      fs.copyFileSync(filePath, `${filePath}.bak`);
+    } catch {
+      // Continuar con escritura principal atómica
+    }
+  }
+  writeBufferAtomic(filePath, payload);
 }
 
 function loadRecords(): PersistedVerificationRecord[] {
@@ -124,7 +166,7 @@ function resolveEffectiveStatus(
 }
 
 function stripInternalFields(record: PersistedVerificationRecord): VerificationRecord {
-  const { mediaManifest: _manifest, ...publicFields } = record;
+  const { mediaManifest: _manifest, draftStep: _draftStep, ...publicFields } = record;
   return {
     ...publicFields,
     status: resolveEffectiveStatus(publicFields),
@@ -594,6 +636,309 @@ async function startServer(): Promise<void> {
     res.json({ ok: true });
   });
 
+  // Restauración idempotente de registros/archivos desde respaldo local del navegador
+  app.post('/api/admin/verifications/sync', requireAdminAuth, (req, res) => {
+    const incomingRecord = req.body?.record as VerificationRecord | undefined;
+    if (!incomingRecord || !isSafeId(incomingRecord.id) || !isSafeId(incomingRecord.token)) {
+      res.status(400).json({ error: 'Registro de sincronización no válido.' });
+      return;
+    }
+
+    const records = loadRecords();
+    const existingIdx = records.findIndex(
+      (r) => r.id === incomingRecord.id || r.token === incomingRecord.token
+    );
+
+    const recordMediaDir = path.join(MEDIA_DIR, path.basename(incomingRecord.id));
+    let manifest: StoredMediaManifest | undefined =
+      existingIdx !== -1 ? records[existingIdx].mediaManifest : undefined;
+
+    const mediaPayload = req.body?.media as
+      | {
+          idFrontDataUrl?: string | null;
+          idBackDataUrl?: string | null;
+          facialPhotoDataUrl?: string | null;
+          livenessVideoDataUrl?: string | null;
+          livenessVideoMimeType?: string;
+          livenessVideoDurationMs?: number;
+        }
+      | undefined;
+
+    if (mediaPayload) {
+      fs.mkdirSync(recordMediaDir, { recursive: true });
+      const nextManifest: StoredMediaManifest = manifest ?? {
+        idFrontFile: null,
+        idFrontMime: 'image/jpeg',
+        idBackFile: null,
+        idBackMime: 'image/jpeg',
+        facialPhotoFile: null,
+        facialPhotoMime: 'image/jpeg',
+        livenessVideoFile: null,
+        livenessVideoMime: mediaPayload.livenessVideoMimeType || 'video/webm',
+        livenessVideoDurationMs: Number(mediaPayload.livenessVideoDurationMs) || 0,
+        livenessVideoSizeBytes: 0,
+      };
+
+      const idFrontParsed = mediaPayload.idFrontDataUrl
+        ? parseDataUrl(mediaPayload.idFrontDataUrl)
+        : null;
+      if (idFrontParsed) {
+        const file = `id_front.${extensionForMime(idFrontParsed.mime, 'jpg')}`;
+        writeBufferAtomic(path.join(recordMediaDir, file), idFrontParsed.buffer);
+        nextManifest.idFrontFile = file;
+        nextManifest.idFrontMime = idFrontParsed.mime;
+      }
+
+      const idBackParsed = mediaPayload.idBackDataUrl
+        ? parseDataUrl(mediaPayload.idBackDataUrl)
+        : null;
+      if (idBackParsed) {
+        const file = `id_back.${extensionForMime(idBackParsed.mime, 'jpg')}`;
+        writeBufferAtomic(path.join(recordMediaDir, file), idBackParsed.buffer);
+        nextManifest.idBackFile = file;
+        nextManifest.idBackMime = idBackParsed.mime;
+      }
+
+      const facialParsed = mediaPayload.facialPhotoDataUrl
+        ? parseDataUrl(mediaPayload.facialPhotoDataUrl)
+        : null;
+      if (facialParsed) {
+        const file = `facial_photo.${extensionForMime(facialParsed.mime, 'jpg')}`;
+        writeBufferAtomic(path.join(recordMediaDir, file), facialParsed.buffer);
+        nextManifest.facialPhotoFile = file;
+        nextManifest.facialPhotoMime = facialParsed.mime;
+      }
+
+      const videoParsed = mediaPayload.livenessVideoDataUrl
+        ? parseDataUrl(mediaPayload.livenessVideoDataUrl)
+        : null;
+      if (videoParsed) {
+        const mime = mediaPayload.livenessVideoMimeType || videoParsed.mime || 'video/webm';
+        const file = `liveness_video.${extensionForMime(mime, 'webm')}`;
+        writeBufferAtomic(path.join(recordMediaDir, file), videoParsed.buffer);
+        nextManifest.livenessVideoFile = file;
+        nextManifest.livenessVideoMime = mime;
+        nextManifest.livenessVideoDurationMs = Number(mediaPayload.livenessVideoDurationMs) || 0;
+        nextManifest.livenessVideoSizeBytes = videoParsed.buffer.length;
+      }
+
+      manifest = nextManifest;
+    }
+
+    const hasRestoredMedia = Boolean(
+      manifest && (manifest.idFrontFile || manifest.idBackFile || manifest.facialPhotoFile)
+    );
+
+    if (existingIdx === -1) {
+      records.unshift({
+        ...incomingRecord,
+        hasMedia: incomingRecord.hasMedia || hasRestoredMedia,
+        mediaManifest: manifest,
+      });
+      saveRecords(records);
+      res.status(201).json({ record: stripInternalFields(records[0]) });
+      return;
+    }
+
+    const current = records[existingIdx];
+    records[existingIdx] = {
+      ...current,
+      hasMedia: current.hasMedia || hasRestoredMedia,
+      mediaManifest: manifest ?? current.mediaManifest,
+      metadata: current.metadata ?? incomingRecord.metadata,
+      audit: current.audit ?? incomingRecord.audit,
+    };
+    saveRecords(records);
+    res.json({ record: stripInternalFields(records[existingIdx]) });
+  });
+
+  // Guardado instantáneo incremental por paso mientras el usuario captura sus fotos
+  app.post('/api/public/verifications/:token/draft', (req, res) => {
+    const token = req.params.token;
+    if (!isSafeId(token)) {
+      res.status(400).json({ error: 'Token no válido.' });
+      return;
+    }
+
+    const records = loadRecords();
+    const index = records.findIndex((r) => r.token === token);
+    if (index === -1) {
+      res.status(404).json({ error: 'Enlace no encontrado.' });
+      return;
+    }
+
+    const existing = records[index];
+    const effective = resolveEffectiveStatus(existing);
+    if (
+      effective === 'revoked' ||
+      effective === 'expired' ||
+      (existing.singleUse &&
+        (effective === 'completed' || effective === 'approved' || effective === 'rejected'))
+    ) {
+      res.status(409).json({ error: 'El enlace ya no admite cambios.' });
+      return;
+    }
+
+    const recordMediaDir = path.join(MEDIA_DIR, path.basename(existing.id));
+    fs.mkdirSync(recordMediaDir, { recursive: true });
+
+    const manifest: StoredMediaManifest = existing.mediaManifest
+      ? { ...existing.mediaManifest }
+      : {
+          idFrontFile: null,
+          idFrontMime: 'image/jpeg',
+          idBackFile: null,
+          idBackMime: 'image/jpeg',
+          facialPhotoFile: null,
+          facialPhotoMime: 'image/jpeg',
+          livenessVideoFile: null,
+          livenessVideoMime: 'video/webm',
+          livenessVideoDurationMs: 0,
+          livenessVideoSizeBytes: 0,
+        };
+
+    const mediaBody = req.body?.media ?? {};
+    const idFrontParsed = mediaBody.idFrontDataUrl ? parseDataUrl(mediaBody.idFrontDataUrl) : null;
+    if (idFrontParsed) {
+      const file = `id_front.${extensionForMime(idFrontParsed.mime, 'jpg')}`;
+      writeBufferAtomic(path.join(recordMediaDir, file), idFrontParsed.buffer);
+      manifest.idFrontFile = file;
+      manifest.idFrontMime = idFrontParsed.mime;
+    } else if (mediaBody.clearIdFront === true) {
+      manifest.idFrontFile = null;
+    }
+
+    const idBackParsed = mediaBody.idBackDataUrl ? parseDataUrl(mediaBody.idBackDataUrl) : null;
+    if (idBackParsed) {
+      const file = `id_back.${extensionForMime(idBackParsed.mime, 'jpg')}`;
+      writeBufferAtomic(path.join(recordMediaDir, file), idBackParsed.buffer);
+      manifest.idBackFile = file;
+      manifest.idBackMime = idBackParsed.mime;
+    } else if (mediaBody.clearIdBack === true) {
+      manifest.idBackFile = null;
+    }
+
+    const facialParsed = mediaBody.facialPhotoDataUrl
+      ? parseDataUrl(mediaBody.facialPhotoDataUrl)
+      : null;
+    if (facialParsed) {
+      const file = `facial_photo.${extensionForMime(facialParsed.mime, 'jpg')}`;
+      writeBufferAtomic(path.join(recordMediaDir, file), facialParsed.buffer);
+      manifest.facialPhotoFile = file;
+      manifest.facialPhotoMime = facialParsed.mime;
+    } else if (mediaBody.clearFacial === true) {
+      manifest.facialPhotoFile = null;
+      manifest.livenessVideoFile = null;
+      manifest.livenessVideoSizeBytes = 0;
+      manifest.livenessVideoDurationMs = 0;
+    }
+
+    const videoParsed = mediaBody.livenessVideoDataUrl
+      ? parseDataUrl(mediaBody.livenessVideoDataUrl)
+      : null;
+    if (videoParsed) {
+      const mime =
+        typeof mediaBody.livenessVideoMimeType === 'string' && mediaBody.livenessVideoMimeType
+          ? mediaBody.livenessVideoMimeType
+          : videoParsed.mime || 'video/webm';
+      const file = `liveness_video.${extensionForMime(mime, 'webm')}`;
+      writeBufferAtomic(path.join(recordMediaDir, file), videoParsed.buffer);
+      manifest.livenessVideoFile = file;
+      manifest.livenessVideoMime = mime;
+      manifest.livenessVideoDurationMs = Number(mediaBody.livenessVideoDurationMs) || 0;
+      manifest.livenessVideoSizeBytes = videoParsed.buffer.length;
+    }
+
+    const stepCandidate = req.body?.step;
+    const validStep =
+      stepCandidate === 'intro' ||
+      stepCandidate === 'id_front' ||
+      stepCandidate === 'id_back' ||
+      stepCandidate === 'facial'
+        ? stepCandidate
+        : existing.draftStep;
+
+    const incomingMeta = req.body?.metadata as VerificationMetadata | undefined;
+    const serverFallbackIp = extractClientIp(req);
+    const mergedMeta = incomingMeta
+      ? {
+          ...incomingMeta,
+          publicIp:
+            incomingMeta.ipSource === 'ipify' &&
+            incomingMeta.publicIp &&
+            !incomingMeta.publicIp.includes('Consultando')
+              ? incomingMeta.publicIp
+              : serverFallbackIp,
+          openedAt: existing.openedAt || incomingMeta.openedAt,
+        }
+      : existing.metadata;
+
+    records[index] = {
+      ...existing,
+      openedAt: existing.openedAt || incomingMeta?.openedAt || new Date().toISOString(),
+      metadata: mergedMeta,
+      hasMedia: Boolean(manifest.idFrontFile || manifest.idBackFile || manifest.facialPhotoFile),
+      mediaManifest: manifest,
+      mediaSummary: {
+        livenessVideoMimeType: manifest.livenessVideoMime,
+        livenessVideoDurationMs: manifest.livenessVideoDurationMs,
+        livenessVideoSizeBytes: manifest.livenessVideoSizeBytes,
+      },
+      draftStep: validStep,
+    };
+    saveRecords(records);
+
+    res.json({ ok: true });
+  });
+
+  app.get('/api/public/verifications/:token/draft', (req, res) => {
+    const token = req.params.token;
+    if (!isSafeId(token)) {
+      res.status(404).json({ draft: null });
+      return;
+    }
+
+    const found = loadRecords().find((r) => r.token === token);
+    if (!found || !found.mediaManifest) {
+      res.json({ draft: null });
+      return;
+    }
+
+    const effective = resolveEffectiveStatus(found);
+    if (effective !== 'pending') {
+      res.json({ draft: null });
+      return;
+    }
+
+    const baseDir = path.join(MEDIA_DIR, path.basename(found.id));
+    const readDataUrl = (file: string | null, mime: string): string | null => {
+      if (!file) return null;
+      const full = path.join(baseDir, path.basename(file));
+      if (!fs.existsSync(full)) return null;
+      return `data:${mime};base64,${fs.readFileSync(full).toString('base64')}`;
+    };
+
+    res.json({
+      draft: {
+        token: found.token,
+        step: found.draftStep || 'intro',
+        metadata: found.metadata ?? null,
+        idFrontDataUrl: readDataUrl(found.mediaManifest.idFrontFile, found.mediaManifest.idFrontMime),
+        idBackDataUrl: readDataUrl(found.mediaManifest.idBackFile, found.mediaManifest.idBackMime),
+        facialPhotoDataUrl: readDataUrl(
+          found.mediaManifest.facialPhotoFile,
+          found.mediaManifest.facialPhotoMime
+        ),
+        livenessVideoDataUrl: readDataUrl(
+          found.mediaManifest.livenessVideoFile,
+          found.mediaManifest.livenessVideoMime || 'video/webm'
+        ),
+        livenessVideoMimeType: found.mediaManifest.livenessVideoMime,
+        livenessVideoDurationMs: found.mediaManifest.livenessVideoDurationMs,
+      },
+    });
+  });
+
   app.post('/api/public/verifications/:token/submit', (req, res) => {
     const token = req.params.token;
     if (!isSafeId(token)) {
@@ -648,9 +993,9 @@ async function startServer(): Promise<void> {
     const idBackFile = `id_back.${extensionForMime(idBackParsed.mime, 'jpg')}`;
     const facialPhotoFile = `facial_photo.${extensionForMime(facialParsed.mime, 'jpg')}`;
 
-    fs.writeFileSync(path.join(recordMediaDir, idFrontFile), idFrontParsed.buffer);
-    fs.writeFileSync(path.join(recordMediaDir, idBackFile), idBackParsed.buffer);
-    fs.writeFileSync(path.join(recordMediaDir, facialPhotoFile), facialParsed.buffer);
+    writeBufferAtomic(path.join(recordMediaDir, idFrontFile), idFrontParsed.buffer);
+    writeBufferAtomic(path.join(recordMediaDir, idBackFile), idBackParsed.buffer);
+    writeBufferAtomic(path.join(recordMediaDir, facialPhotoFile), facialParsed.buffer);
 
     let livenessVideoFile: string | null = null;
     const livenessVideoMime =
@@ -663,7 +1008,7 @@ async function startServer(): Promise<void> {
 
     if (videoParsed) {
       livenessVideoFile = `liveness_video.${extensionForMime(livenessVideoMime, 'webm')}`;
-      fs.writeFileSync(path.join(recordMediaDir, livenessVideoFile), videoParsed.buffer);
+      writeBufferAtomic(path.join(recordMediaDir, livenessVideoFile), videoParsed.buffer);
       livenessVideoSizeBytes = videoParsed.buffer.length;
     }
 
