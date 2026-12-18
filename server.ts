@@ -182,12 +182,18 @@ function generateCryptoToken(byteLength = 24): string {
 }
 
 function parseDataUrl(dataUrl: string): { mime: string; buffer: Buffer } | null {
-  if (typeof dataUrl !== 'string') return null;
-  const match = dataUrl.match(/^data:([^;]+);base64,(.+)$/);
-  if (!match) return null;
+  if (typeof dataUrl !== 'string' || !dataUrl.startsWith('data:')) return null;
+  const commaIdx = dataUrl.indexOf(',');
+  if (commaIdx === -1) return null;
+  const header = dataUrl.slice(5, commaIdx);
+  if (!/;base64$/i.test(header)) return null;
+  const rawMime = header.replace(/;base64$/i, '').trim();
+  const baseMime = (rawMime.split(';')[0] || 'application/octet-stream').trim();
+  const base64Payload = dataUrl.slice(commaIdx + 1);
+  if (!base64Payload) return null;
   return {
-    mime: match[1],
-    buffer: Buffer.from(match[2], 'base64'),
+    mime: baseMime,
+    buffer: Buffer.from(base64Payload, 'base64'),
   };
 }
 

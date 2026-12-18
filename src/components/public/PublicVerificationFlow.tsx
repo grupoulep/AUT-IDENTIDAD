@@ -46,14 +46,16 @@ interface PublicVerificationFlowProps {
 function selectSupportedVideoMimeType(): string {
   if (typeof MediaRecorder === 'undefined') return '';
   const candidates = [
-    'video/webm;codecs=vp9',
     'video/webm;codecs=vp8',
+    'video/webm;codecs=vp9',
     'video/webm',
+    'video/mp4;codecs=avc1.42E01E',
+    'video/mp4;codecs=h264',
     'video/mp4',
   ];
   for (const mime of candidates) {
     try {
-      if (MediaRecorder.isTypeSupported(mime)) {
+      if (typeof MediaRecorder.isTypeSupported === 'function' && MediaRecorder.isTypeSupported(mime)) {
         return mime;
       }
     } catch {
@@ -61,6 +63,31 @@ function selectSupportedVideoMimeType(): string {
     }
   }
   return '';
+}
+
+function createSilentVideoRecorder(stream: MediaStream, preferredMime: string): MediaRecorder | null {
+  if (typeof MediaRecorder === 'undefined') return null;
+  const attempts: Array<MediaRecorderOptions | undefined> = [];
+  if (preferredMime) {
+    attempts.push({ mimeType: preferredMime, videoBitsPerSecond: 1_000_000 });
+    attempts.push({ mimeType: preferredMime });
+  }
+  attempts.push(undefined);
+
+  for (const options of attempts) {
+    try {
+      return options ? new MediaRecorder(stream, options) : new MediaRecorder(stream);
+    } catch {
+      // Probar siguiente configuración compatible
+    }
+  }
+  return null;
+}
+
+function normalizeBaseVideoMime(rawMime: string): string {
+  const base = (rawMime || '').split(';')[0].trim().toLowerCase();
+  if (base.startsWith('video/')) return base;
+  return 'video/webm';
 }
 
 function captureStillFromVideo(video: HTMLVideoElement): { dataUrl: string; blob: Blob } {
@@ -575,21 +602,24 @@ export function PublicVerificationFlow({
     let capturedStill: { dataUrl: string; blob: Blob } | null = null;
 
     if (typeof MediaRecorder !== 'undefined') {
-      try {
-        recorder = selectedMime
-          ? new MediaRecorder(stream, { mimeType: selectedMime, videoBitsPerSecond: 1_200_000 })
-          : new MediaRecorder(stream);
-
+      recorder = createSilentVideoRecorder(stream, selectedMime);
+      if (recorder) {
         recorder.ondataavailable = (ev) => {
           if (ev.data && ev.data.size > 0) {
             chunks.push(ev.data);
           }
         };
         activeRecorderRef.current = recorder;
-        recorder.start(250);
-      } catch {
-        recorder = null;
-        activeRecorderRef.current = null;
+        try {
+          recorder.start(500);
+        } catch {
+          try {
+            recorder.start();
+          } catch {
+            recorder = null;
+            activeRecorderRef.current = null;
+          }
+        }
       }
     }
 
@@ -669,19 +699,40 @@ export function PublicVerificationFlow({
     const stopTimer = window.setTimeout(() => {
       const elapsedMs = Math.round(performance.now() - startTs);
       if (recorder && recorder.state !== 'inactive') {
-        recorder.onstop = () => {
+        let finalized = false;
+        const finishWithChunks = () => {
+          if (finalized) return;
+          finalized = true;
           activeRecorderRef.current = null;
-          const finalMime = recorder?.mimeType || selectedMime || 'video/webm';
-          const blob = chunks.length > 0 ? new Blob(chunks, { type: finalMime }) : null;
-          finalizeCapture(blob, finalMime, elapsedMs);
+          const rawMime = recorder?.mimeType || selectedMime || 'video/webm';
+          const baseMime = normalizeBaseVideoMime(rawMime);
+          const blob = chunks.length > 0 ? new Blob(chunks, { type: baseMime }) : null;
+          finalizeCapture(blob, baseMime, elapsedMs);
         };
+
+        recorder.onstop = finishWithChunks;
+        recorder.onerror = finishWithChunks;
+
+        // Respaldo por si onstop tarda o no se dispara en algún WebView móvil
+        const fallbackFinishTimer = window.setTimeout(finishWithChunks, 1500);
+        captureTimersRef.current.push(fallbackFinishTimer);
+
+        try {
+          if (typeof recorder.requestData === 'function') {
+            recorder.requestData();
+          }
+        } catch {
+          // Ignorar si requestData no es soportado
+        }
         try {
           recorder.stop();
         } catch {
-          finalizeCapture(null, selectedMime, elapsedMs);
+          finishWithChunks();
         }
       } else {
-        finalizeCapture(null, selectedMime, elapsedMs);
+        const baseMime = normalizeBaseVideoMime(selectedMime);
+        const blob = chunks.length > 0 ? new Blob(chunks, { type: baseMime }) : null;
+        finalizeCapture(blob, baseMime, elapsedMs);
       }
     }, TOTAL_CAPTURE_MS);
     captureTimersRef.current.push(stopTimer);
