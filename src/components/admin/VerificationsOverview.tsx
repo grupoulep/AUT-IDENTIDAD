@@ -14,10 +14,14 @@ import {
   FileSearch,
   AlertTriangle,
   Trash2,
+  Download,
+  Film,
+  Loader2,
 } from 'lucide-react';
 import type { DashboardMetrics, VerificationRecord, VerificationStatus } from '../../types/kyc';
 import { buildPublicVerificationUrl, resolveEffectiveStatus } from '../../services/storageService';
 import { formatShortDateEs } from '../../services/metadataService';
+import { downloadPersonRecordHtml, downloadPersonVideo } from '../../utils/downloadService';
 
 type StatusFilter = 'all' | 'pending' | 'completed' | 'approved' | 'rejected' | 'expired';
 
@@ -108,6 +112,9 @@ export function VerificationsOverview({
   const [revokingId, setRevokingId] = useState<string | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [downloadingRecordId, setDownloadingRecordId] = useState<string | null>(null);
+  const [downloadingVideoId, setDownloadingVideoId] = useState<string | null>(null);
+  const [downloadFeedback, setDownloadFeedback] = useState<string | null>(null);
 
   const filteredRecords = useMemo(() => {
     const query = searchQuery.trim().toLowerCase();
@@ -162,6 +169,33 @@ export function VerificationsOverview({
       setConfirmDeleteId(null);
     } finally {
       setDeletingId(null);
+    }
+  };
+
+  const handleDownloadRecord = async (record: VerificationRecord) => {
+    setDownloadFeedback(null);
+    setDownloadingRecordId(record.id);
+    try {
+      await downloadPersonRecordHtml(record);
+    } catch {
+      setDownloadFeedback(`No se pudo descargar el registro de ${record.caseName}.`);
+    } finally {
+      setDownloadingRecordId(null);
+    }
+  };
+
+  const handleDownloadVideo = async (record: VerificationRecord) => {
+    setDownloadFeedback(null);
+    setDownloadingVideoId(record.id);
+    try {
+      const result = await downloadPersonVideo(record);
+      if (!result.ok && result.message) {
+        setDownloadFeedback(`${record.caseName}: ${result.message}`);
+      }
+    } catch {
+      setDownloadFeedback(`No se pudo descargar el video de ${record.caseName}.`);
+    } finally {
+      setDownloadingVideoId(null);
     }
   };
 
@@ -241,6 +275,22 @@ export function VerificationsOverview({
             />
           </div>
         </div>
+
+        {downloadFeedback && (
+          <div
+            role="status"
+            className="px-4 py-2.5 bg-amber-50 border-b border-amber-200 text-xs text-amber-800 flex items-center justify-between gap-3"
+          >
+            <span>{downloadFeedback}</span>
+            <button
+              type="button"
+              onClick={() => setDownloadFeedback(null)}
+              className="text-amber-700 hover:text-amber-900 font-medium cursor-pointer"
+            >
+              Cerrar
+            </button>
+          </div>
+        )}
 
         {/* Table States */}
         {loading ? (
@@ -433,6 +483,47 @@ export function VerificationsOverview({
                                 </button>
                               )}
                             </>
+                          )}
+
+                          <button
+                            type="button"
+                            disabled={downloadingRecordId === record.id}
+                            onClick={() => void handleDownloadRecord(record)}
+                            title={`Descargar registro de ${record.caseName}`}
+                            aria-label={`Descargar registro de ${record.caseName}`}
+                            className="p-1.5 rounded-lg border border-slate-200 bg-white text-slate-600 hover:text-[#0033A0] hover:border-blue-200 hover:bg-blue-50/60 transition-colors cursor-pointer disabled:opacity-50"
+                          >
+                            {downloadingRecordId === record.id ? (
+                              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                            ) : (
+                              <Download className="w-3.5 h-3.5" />
+                            )}
+                          </button>
+
+                          {canAudit && (
+                            <button
+                              type="button"
+                              disabled={
+                                downloadingVideoId === record.id ||
+                                (record.mediaSummary !== undefined &&
+                                  record.mediaSummary.livenessVideoSizeBytes === 0)
+                              }
+                              onClick={() => void handleDownloadVideo(record)}
+                              title={
+                                record.mediaSummary !== undefined &&
+                                record.mediaSummary.livenessVideoSizeBytes === 0
+                                  ? 'Sin video grabado en esta sesión'
+                                  : `Descargar video de ${record.caseName}`
+                              }
+                              aria-label={`Descargar video de ${record.caseName}`}
+                              className="p-1.5 rounded-lg border border-slate-200 bg-white text-slate-600 hover:text-[#0033A0] hover:border-blue-200 hover:bg-blue-50/60 transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+                            >
+                              {downloadingVideoId === record.id ? (
+                                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                              ) : (
+                                <Film className="w-3.5 h-3.5" />
+                              )}
+                            </button>
                           )}
 
                           {confirmDeleteId === record.id ? (

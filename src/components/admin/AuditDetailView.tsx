@@ -16,6 +16,8 @@ import {
   Maximize2,
   VolumeX,
   Trash2,
+  Film,
+  FileText,
 } from 'lucide-react';
 import type {
   AuditDecision,
@@ -32,6 +34,13 @@ import {
   formatDurationSeconds,
   translateCameraPermission,
 } from '../../services/metadataService';
+import {
+  buildSafeFilenameSlug,
+  downloadImageFromObjectUrl,
+  downloadPersonRecordHtml,
+  downloadPersonRecordJson,
+  downloadPersonVideo,
+} from '../../utils/downloadService';
 import { StatusInlineLabel } from './VerificationsOverview';
 
 interface AuditDetailViewProps {
@@ -66,7 +75,9 @@ export function AuditDetailView({
 }: AuditDetailViewProps) {
   const [mediaUrls, setMediaUrls] = useState<VerificationMediaUrls | null>(null);
   const [loadingMedia, setLoadingMedia] = useState(true);
-  const [exporting, setExporting] = useState(false);
+  const [exportingRecord, setExportingRecord] = useState(false);
+  const [exportingJson, setExportingJson] = useState(false);
+  const [downloadingVideo, setDownloadingVideo] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [deleting, setDeleting] = useState(false);
 
@@ -240,28 +251,34 @@ export function AuditDetailView({
     }
   };
 
-  const handleDownloadJson = async () => {
-    setExporting(true);
+  const handleDownloadRecord = async () => {
+    setExportingRecord(true);
     try {
-      const jsonContent = await storageService.exportVerificationDossierJson(record.id);
-      const blob = new Blob([jsonContent], { type: 'application/json;charset=utf-8' });
-      const url = URL.createObjectURL(blob);
-      const anchor = document.createElement('a');
-      anchor.href = url;
-      const safeName = record.caseName
-        .toLowerCase()
-        .replace(/[^a-z0-9]+/gi, '-')
-        .replace(/^-|-$/g, '')
-        .slice(0, 40);
-      anchor.download = `expediente-kyc-${safeName || record.id.slice(0, 8)}.json`;
-      document.body.appendChild(anchor);
-      anchor.click();
-      document.body.removeChild(anchor);
-      URL.revokeObjectURL(url);
+      await downloadPersonRecordHtml(record);
     } finally {
-      setExporting(false);
+      setExportingRecord(false);
     }
   };
+
+  const handleDownloadVideo = async () => {
+    setDownloadingVideo(true);
+    try {
+      await downloadPersonVideo(record);
+    } finally {
+      setDownloadingVideo(false);
+    }
+  };
+
+  const handleDownloadJson = async () => {
+    setExportingJson(true);
+    try {
+      await downloadPersonRecordJson(record);
+    } finally {
+      setExportingJson(false);
+    }
+  };
+
+  const fileSlug = buildSafeFilenameSlug(record.caseName, record.id);
 
   const meta = record.metadata;
 
@@ -303,15 +320,38 @@ export function AuditDetailView({
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
           <button
             type="button"
-            disabled={exporting || deleting}
+            disabled={exportingRecord || deleting}
+            onClick={handleDownloadRecord}
+            className="h-10 px-3.5 rounded-lg bg-[#0033A0] text-white text-xs font-semibold hover:bg-[#00267A] transition-colors inline-flex items-center gap-2 whitespace-nowrap cursor-pointer disabled:opacity-60"
+          >
+            <FileText className="w-4 h-4" />
+            <span>{exportingRecord ? 'Descargando...' : 'Descargar registro'}</span>
+          </button>
+
+          {mediaUrls?.livenessVideoUrl && (
+            <button
+              type="button"
+              disabled={downloadingVideo || deleting}
+              onClick={handleDownloadVideo}
+              className="h-10 px-3.5 rounded-lg border border-blue-200 bg-white text-[#0033A0] text-xs font-semibold hover:bg-blue-50 transition-colors inline-flex items-center gap-2 whitespace-nowrap cursor-pointer disabled:opacity-60"
+            >
+              <Film className="w-4 h-4" />
+              <span>{downloadingVideo ? 'Descargando...' : 'Descargar video'}</span>
+            </button>
+          )}
+
+          <button
+            type="button"
+            disabled={exportingJson || deleting}
             onClick={handleDownloadJson}
-            className="h-10 px-4 rounded-lg border border-blue-200 bg-white text-[#0033A0] text-xs font-semibold hover:bg-blue-50 transition-colors inline-flex items-center gap-2 whitespace-nowrap cursor-pointer disabled:opacity-60"
+            title="Descargar respaldo técnico en formato JSON"
+            className="h-10 px-3 rounded-lg border border-slate-200 bg-white text-slate-700 text-xs font-semibold hover:bg-slate-50 transition-colors inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer disabled:opacity-60"
           >
             <Download className="w-4 h-4" />
-            <span>{exporting ? 'Preparando JSON...' : 'Descargar expediente JSON'}</span>
+            <span>{exportingJson ? 'JSON...' : 'JSON'}</span>
           </button>
 
           {confirmDelete ? (
@@ -386,20 +426,30 @@ export function AuditDetailView({
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
             {[
-              { label: 'Cara frontal', src: mediaUrls.idFrontUrl },
-              { label: 'Cara posterior', src: mediaUrls.idBackUrl },
+              { label: 'Cara frontal', src: mediaUrls.idFrontUrl, fileKey: 'cedula-frontal' },
+              { label: 'Cara posterior', src: mediaUrls.idBackUrl, fileKey: 'cedula-posterior' },
             ].map((doc) => (
               <div key={doc.label} className="space-y-2">
-                <div className="flex items-center justify-between">
+                <div className="flex items-center justify-between gap-2">
                   <span className="text-xs font-medium text-slate-700">{doc.label}</span>
-                  <button
-                    type="button"
-                    onClick={() => handleOpenZoom(`Cédula — ${doc.label}`, doc.src)}
-                    className="text-xs font-medium text-blue-700 hover:text-blue-800 inline-flex items-center gap-1 cursor-pointer"
-                  >
-                    <Maximize2 className="w-3.5 h-3.5" />
-                    <span>Ampliar</span>
-                  </button>
+                  <div className="flex items-center gap-3">
+                    <button
+                      type="button"
+                      onClick={() => void downloadImageFromObjectUrl(doc.src, `${doc.fileKey}-${fileSlug}`)}
+                      className="text-xs font-medium text-slate-600 hover:text-[#0033A0] inline-flex items-center gap-1 cursor-pointer"
+                    >
+                      <Download className="w-3.5 h-3.5" />
+                      <span>Descargar</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleOpenZoom(`Cédula — ${doc.label}`, doc.src)}
+                      className="text-xs font-medium text-blue-700 hover:text-blue-800 inline-flex items-center gap-1 cursor-pointer"
+                    >
+                      <Maximize2 className="w-3.5 h-3.5" />
+                      <span>Ampliar</span>
+                    </button>
+                  </div>
                 </div>
                 <button
                   type="button"
@@ -473,20 +523,35 @@ export function AuditDetailView({
             {/* Fotografía Facial Fija */}
             {(facialTab === 'both' || facialTab === 'photo') && (
               <div className="space-y-2.5">
-                <div className="flex items-center justify-between">
+                <div className="flex items-center justify-between gap-2">
                   <span className="text-xs font-medium text-slate-700">
                     Fotografía facial capturada
                   </span>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      handleOpenZoom('Registro facial — Fotografía fija', mediaUrls.facialPhotoUrl)
-                    }
-                    className="text-xs font-medium text-blue-700 hover:text-blue-800 inline-flex items-center gap-1 cursor-pointer"
-                  >
-                    <Maximize2 className="w-3.5 h-3.5" />
-                    <span>Ampliar</span>
-                  </button>
+                  <div className="flex items-center gap-3">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        void downloadImageFromObjectUrl(
+                          mediaUrls.facialPhotoUrl,
+                          `foto-facial-${fileSlug}`
+                        )
+                      }
+                      className="text-xs font-medium text-slate-600 hover:text-[#0033A0] inline-flex items-center gap-1 cursor-pointer"
+                    >
+                      <Download className="w-3.5 h-3.5" />
+                      <span>Descargar</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        handleOpenZoom('Registro facial — Fotografía fija', mediaUrls.facialPhotoUrl)
+                      }
+                      className="text-xs font-medium text-blue-700 hover:text-blue-800 inline-flex items-center gap-1 cursor-pointer"
+                    >
+                      <Maximize2 className="w-3.5 h-3.5" />
+                      <span>Ampliar</span>
+                    </button>
+                  </div>
                 </div>
 
                 <button
@@ -618,8 +683,8 @@ export function AuditDetailView({
                           </button>
                         </div>
 
-                        <div className="flex items-center gap-1">
-                          <span className="text-[11px] text-slate-400 mr-1">Velocidad:</span>
+                        <div className="flex items-center gap-1.5">
+                          <span className="text-[11px] text-slate-400 mr-0.5">Velocidad:</span>
                           {[0.25, 0.5, 1].map((speed) => (
                             <button
                               key={speed}
@@ -634,6 +699,16 @@ export function AuditDetailView({
                               {speed}x
                             </button>
                           ))}
+                          <button
+                            type="button"
+                            disabled={downloadingVideo}
+                            onClick={handleDownloadVideo}
+                            title="Descargar video de prueba de vida"
+                            className="h-7 px-2.5 rounded bg-blue-600 text-white text-xs font-medium hover:bg-blue-500 transition-colors inline-flex items-center gap-1 ml-1 cursor-pointer disabled:opacity-60"
+                          >
+                            <Download className="w-3.5 h-3.5" />
+                            <span>Descargar</span>
+                          </button>
                         </div>
                       </div>
                     </div>
